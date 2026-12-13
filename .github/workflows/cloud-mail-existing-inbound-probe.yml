@@ -96,6 +96,15 @@ jobs:
           d1_query \
             "DELETE FROM email WHERE message_id = ?" \
             "$(jq -nc --arg message_id "$message_id" '[$message_id]')" >/dev/null
+          cleanup_result=$(d1_query \
+            "SELECT COUNT(*) AS count FROM email WHERE message_id = ?" \
+            "$(jq -nc --arg message_id "$message_id" '[$message_id]')")
+          cleanup_count=$(printf '%s' "$cleanup_result" | jq -r \
+            '.result[0].results[0].count // 0')
+          echo "D1 rows after cleanup: $cleanup_count"
+          if [ "$cleanup_count" != "0" ]; then
+            exit 1
+          fi
           if [ "$delivered" != "1" ]; then
             exit 1
           fi
