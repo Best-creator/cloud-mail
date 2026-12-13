@@ -55,6 +55,10 @@ def main():
             "AND name LIKE 'gateway_%' ORDER BY name"
         )
     }
+    required_columns = {
+        "account_id", "email", "user_id", "is_del", "status",
+        "name", "all_receive", "sort",
+    }
     if expect_applied:
         schema_version = query(
             "SELECT version FROM gateway_resource_schema LIMIT 1"
@@ -86,10 +90,6 @@ def main():
             "values_returned": False,
         }, ensure_ascii=True, sort_keys=True))
         return 0 if status else 2
-    required_columns = {
-        "account_id", "email", "user_id", "is_del", "status",
-        "name", "all_receive", "sort",
-    }
     result = {
         "status": "ready" if (
             duplicate_groups["count"] == 0
