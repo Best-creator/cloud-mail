@@ -38,7 +38,7 @@ function bindingHealth(c) {
 	}
 	return c.json({
 		ok: true,
-		buildMarker: 'runtime-bindings-20261213-v2',
+		buildMarker: 'runtime-bindings-20261213-v4',
 		bridgeHit: c.get('requestEnvBridgeHit') === true,
 		routeBridgeHit: c.get('requestRouteBridgeHit') === true,
 		bridgeHeader: c.get('requestRouteBridgeHeader') === true,
