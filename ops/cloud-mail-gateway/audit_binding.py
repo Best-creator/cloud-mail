@@ -392,14 +392,38 @@ def latest_worker_version(client, service, counts):
             "version_list_invalid")
     counts["version_rows"] = len(rows)
     seen = set()
+    numbered = []
+    dated = []
     for entry in rows:
         require(isinstance(entry, dict), "version_row_invalid")
         version_id = uuid(entry.get("id"), "version_id_invalid")
         require(version_id not in seen, "version_id_duplicate")
         seen.add(version_id)
-    # Cloudflare 约定版本列表第一条为最新版本。
+        number = entry.get("number")
+        if type(number) is int and number >= 0:
+            numbered.append((number, version_id))
+        metadata = entry.get("metadata")
+        if isinstance(metadata, dict):
+            created = metadata.get("created_on")
+            if isinstance(created, str):
+                try:
+                    timestamp = dt.datetime.fromisoformat(created.replace("Z", "+00:00"))
+                except ValueError:
+                    timestamp = None
+                if timestamp is not None and timestamp.tzinfo is not None:
+                    dated.append((timestamp, version_id))
+    if len(numbered) == len(rows):
+        latest_number = max(number for number, _version_id in numbered)
+        selected = [version_id for number, version_id in numbered if number == latest_number]
+        require(len(selected) == 1, "latest_version_number_not_unique")
+    elif len(dated) == len(rows):
+        latest_time = max(timestamp for timestamp, _version_id in dated)
+        selected = [version_id for timestamp, version_id in dated if timestamp == latest_time]
+        require(len(selected) == 1, "latest_version_time_not_unique")
+    else:
+        selected = [rows[0]["id"]]
     counts["deployed_versions"] = 1
-    return [uuid(rows[0].get("id"), "version_id_invalid")]
+    return selected
 
 
 def d1_inventory(client, counts, report):
