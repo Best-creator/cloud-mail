@@ -35,13 +35,12 @@ def call(method, path, body=None):
 def main():
     domains = call("GET", "/workers/domains?page=1&per_page=100")["result"]
     matches = [entry for entry in domains if entry.get("hostname") == HOSTNAME]
-    if len(matches) != 1:
-        raise RuntimeError("domain_binding_not_unique")
+    if not matches:
+        raise RuntimeError("domain_binding_missing")
     existing = matches[0]
-    if existing.get("service") != "cloud-mail" or existing.get("enabled") is not True:
+    if any(entry.get("service") != "cloud-mail" for entry in matches):
         raise RuntimeError("domain_binding_invalid")
 
-    domain_id = existing.get("id")
     payload = {
         "enabled": True,
         "hostname": HOSTNAME,
@@ -50,8 +49,9 @@ def main():
         "zone_id": existing["zone_id"],
         "zone_name": existing["zone_name"],
     }
-    call("DELETE", "/workers/domains/" + domain_id)
-    print("Cloud Mail custom domain detached.")
+    for entry in matches:
+        call("DELETE", "/workers/domains/" + entry["id"])
+    print(f"Cloud Mail custom domain detached ({len(matches)} binding(s)).")
 
     for attempt in range(1, 4):
         try:
