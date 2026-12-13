@@ -1,0 +1,32 @@
+name: Cloud Mail Runtime Audit
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  runtime-audit:
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    steps:
+      - name: Read current runtime bindings
+        shell: bash
+        env:
+          CUSTOM_DOMAIN: ${{ secrets.CUSTOM_DOMAIN }}
+          JWT_SECRET: ${{ secrets.JWT_SECRET }}
+        run: |
+          set -euo pipefail
+          BASE_URL="https://$CUSTOM_DOMAIN"
+          PROBE="${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
+
+          RAW=$(curl -fsSL --retry 2 -H "x-init-secret: $JWT_SECRET" \
+            "$BASE_URL/api/health/raw-bindings?probe=$PROBE")
+          FRAMEWORK=$(curl -fsSL --retry 2 -H "x-init-secret: $JWT_SECRET" \
+            "$BASE_URL/api/health/bindings?probe=$PROBE")
+          WEBSITE=$(curl -fsSL --retry 2 "$BASE_URL/api/setting/websiteConfig?probe=$PROBE")
+
+          printf '%s' "$RAW" | jq -c '{keys,db,kv,assets}'
+          printf '%s' "$FRAMEWORK" | jq -c '{bridgeHit,keys,db,kv,assets}'
+          printf '%s' "$WEBSITE" | jq -c '{code,message}'
