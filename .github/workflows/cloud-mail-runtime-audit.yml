@@ -11,33 +11,16 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 2
     steps:
-      - name: Read current runtime bindings
+      - name: Verify the public application surface
         shell: bash
         env:
           CUSTOM_DOMAIN: ${{ secrets.CUSTOM_DOMAIN }}
-          JWT_SECRET: ${{ secrets.JWT_SECRET }}
         run: |
           set -euo pipefail
           BASE_URL="https://$CUSTOM_DOMAIN"
           PROBE="${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
-
-          RAW=$(curl -fsSL --retry 2 -H "x-init-secret: $JWT_SECRET" \
-            "$BASE_URL/api/health/raw-bindings?probe=$PROBE")
-          FRAMEWORK=$(curl -fsSL --retry 2 -H "x-init-secret: $JWT_SECRET" \
-            "$BASE_URL/api/health/bindings-v3?probe=$PROBE")
           WEBSITE=$(curl -fsSL --retry 2 "$BASE_URL/api/setting/websiteConfig?probe=$PROBE")
-
-          printf '%s' "$RAW" | jq -c '{buildMarker,appRouteCount,healthRoutes,keys,db,kv}'
-          printf '%s' "$FRAMEWORK" | jq -c \
-            '{buildMarker,bridgeHit,routeBridgeHit,bridgeHeader,securityBridgeHeader,bridgeStoreSize,keys,db,kv}'
-          printf '%s' "$WEBSITE" | jq -c '{code,message}'
-
-          for attempt in $(seq 1 10); do
-            sample=$(curl -fsSL --retry 1 -H "x-init-secret: $JWT_SECRET" \
-              "$BASE_URL/api/health/raw-bindings?probe=$PROBE-$attempt")
-            printf '%s' "$sample" | jq -c --arg attempt "$attempt" \
-              '{attempt:$attempt,buildMarker,keys,db:.db.present,kv:.kv.present}'
-          done
+          printf '%s' "$WEBSITE" | jq -c '{code,message,title:.data.title,domains:.data.domainList}'
 
           ROOT_CODE=$(curl -sS -L -o /dev/null -w '%{http_code}' "$BASE_URL/")
           echo "Root HTTP status: $ROOT_CODE"

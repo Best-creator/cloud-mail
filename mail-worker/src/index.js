@@ -1,4 +1,4 @@
-import app, { bindRequestEnvironment, releaseRequestEnvironment } from './hono/webs';
+import app from './hono/webs';
 import { email } from './email/email';
 import userService from './service/user-service';
 import verifyRecordService from './service/verify-record-service';
@@ -10,41 +10,10 @@ export default {
 
 		const url = new URL(req.url)
 
-		if (url.pathname === '/api/health/raw-bindings' &&
-			req.headers.get('x-init-secret') === env.jwt_secret) {
-			return Response.json({
-				buildMarker: 'runtime-bindings-20261213-v4',
-				appRouteCount: app.routes.length,
-				healthRoutes: app.routes
-					.filter(route => route.path.startsWith('/health/'))
-					.map(route => route.path)
-					.sort(),
-				keys: Object.keys(env).sort(),
-				db: {
-					present: Boolean(env.db),
-					type: typeof env.db,
-					prepare: typeof env.db?.prepare
-				},
-				kv: {
-					present: Boolean(env.kv),
-					type: typeof env.kv
-				},
-				assets: {
-					present: Boolean(env.assets),
-					type: typeof env.assets
-				}
-			});
-		}
-
 		if (url.pathname.startsWith('/api/')) {
 			url.pathname = url.pathname.replace('/api', '')
 			req = new Request(url.toString(), req)
-			const bridge = bindRequestEnvironment(req, env);
-			try {
-				return await app.fetch(bridge.request, env, ctx);
-			} finally {
-				releaseRequestEnvironment(bridge.bridgeId);
-			}
+			return app.fetch(req, env, ctx);
 		}
 
 		 if (['/static/','/attachments/'].some(p => url.pathname.startsWith(p))) {

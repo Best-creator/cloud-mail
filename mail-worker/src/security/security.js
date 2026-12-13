@@ -6,7 +6,7 @@ import dayjs from 'dayjs';
 import userService from '../service/user-service';
 import permService from '../service/perm-service';
 import { t } from '../i18n/i18n'
-import app, { resolveRequestEnvironment, requestEnvironmentStoreSize } from '../hono/hono';
+import app from '../hono/hono';
 import authSessionService from '../service/auth-session-service';
 
 const exclude = [
@@ -90,14 +90,6 @@ const premKey = {
 
 app.use('*', async (c, next) => {
 	c.header('Cache-Control', 'no-store');
-	const bridgeId = c.req.header('x-sfo-env-bridge');
-	const requestEnv = resolveRequestEnvironment(bridgeId);
-	c.set('requestEnvBridgeHit', Boolean(requestEnv));
-	c.set('requestEnvBridgeHeader', Boolean(bridgeId));
-	c.set('requestEnvStoreSize', requestEnvironmentStoreSize());
-	if (requestEnv) {
-		c.env = requestEnv;
-	}
 
 	const path = c.req.path;
 

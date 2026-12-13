@@ -1,9 +1,4 @@
-import app, {
-	bindRequestEnvironment,
-	releaseRequestEnvironment,
-	resolveRequestEnvironment,
-	requestEnvironmentStoreSize
-} from './hono';
+import app from './hono';
 import '../security/security'
 
 import '../api/email-api';
@@ -25,8 +20,4 @@ import '../api/reg-key-api'
 import '../api/public-api'
 import '../api/telegram-api'
 import '../api/oauth-api'
-export { bindRequestEnvironment };
-export { releaseRequestEnvironment };
-export { resolveRequestEnvironment };
-export { requestEnvironmentStoreSize };
 export default app;

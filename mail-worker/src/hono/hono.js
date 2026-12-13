@@ -1,17 +1,5 @@
 import { Hono } from 'hono';
 const app = new Hono();
-const requestEnvironments = globalThis.__sfoRequestEnvironments ??
-	(globalThis.__sfoRequestEnvironments = new Map());
-
-app.use('*', async (c, next) => {
-	const bridgeId = c.req.header('x-sfo-env-bridge');
-	const requestEnv = bridgeId ? requestEnvironments.get(bridgeId) : undefined;
-	c.set('requestEnvBridgeHit', Boolean(requestEnv));
-	if (requestEnv) {
-		c.env = requestEnv;
-	}
-	await next();
-});
 
 import result from '../model/result';
 import { cors } from 'hono/cors';
@@ -41,24 +29,5 @@ app.onError((err, c) => {
 });
 
 export default app;
-export function bindRequestEnvironment(request, env) {
-	const bridgeId = crypto.randomUUID();
-	const headers = new Headers(request.headers);
-	headers.set('x-sfo-env-bridge', bridgeId);
-	requestEnvironments.set(bridgeId, env);
-	return {
-		request: new Request(request, { headers }),
-		bridgeId
-	};
-}
-export function releaseRequestEnvironment(bridgeId) {
-	requestEnvironments.delete(bridgeId);
-}
-export function resolveRequestEnvironment(bridgeId) {
-	return bridgeId ? requestEnvironments.get(bridgeId) : undefined;
-}
-export function requestEnvironmentStoreSize() {
-	return requestEnvironments.size;
-}
 
 
