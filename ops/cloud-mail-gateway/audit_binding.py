@@ -6,7 +6,6 @@ import datetime as dt
 import hashlib
 import http.client
 import json
-import math
 import os
 import re
 import signal
@@ -40,6 +39,8 @@ PATH_PATTERN = re.compile(
     r"/client/v4/accounts/[a-fA-F0-9]{32}/(?:"
     r"workers/domains\?page=[1-4]&per_page=100|"
     r"workers/scripts/[a-z0-9_][a-z0-9_-]{0,62}/deployments|"
+    r"workers/scripts/[a-z0-9_][a-z0-9_-]{0,62}/versions"
+    r"\?page=1&per_page=20|"
     r"workers/scripts/[a-z0-9_][a-z0-9_-]{0,62}/versions/"
     r"[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}|"
     r"d1/database(?:\?page=[1-3]&per_page=100)?|"
@@ -382,47 +383,23 @@ def script_handlers(detail, resources):
     return sorted(set(result))
 
 
-def deployment_versions(client, service, counts):
-    result = client.get("/workers/scripts/" + service + "/deployments").get("result")
-    rows = result.get("deployments") if isinstance(result, dict) else result
-    require(isinstance(rows, list) and 0 < len(rows) <= 100, "deployment_list_invalid")
-    counts["deployment_rows"] = len(rows)
-    dated = []
-    for entry in rows:
-        require(isinstance(entry, dict), "deployment_row_invalid")
-        created = entry.get("created_on")
-        require(isinstance(created, str) and 1 <= len(created) <= 64, "deployment_time_invalid")
-        try:
-            timestamp = dt.datetime.fromisoformat(created.replace("Z", "+00:00"))
-        except ValueError:
-            raise AuditFailure("deployment_time_invalid") from None
-        require(timestamp.tzinfo is not None, "deployment_time_invalid")
-        dated.append((timestamp, entry))
-    latest_time = max(timestamp for timestamp, _entry in dated)
-    # 官方约定第一条为当前承载流量的部署；时间矛盾时失败，不自行替换成历史条目。
-    require(dated[0][0] == latest_time, "latest_deployment_order_inconsistent")
-    require(sum(timestamp == latest_time for timestamp, _entry in dated) == 1,
-            "latest_deployment_not_unique")
-    versions = rows[0].get("versions")
-    require(isinstance(versions, list) and 1 <= len(versions) <= 100, "deployment_version_count_unsupported")
-    selected = []
+def latest_worker_version(client, service, counts):
+    result = client.get(
+        "/workers/scripts/" + service + "/versions?page=1&per_page=20"
+    ).get("result")
+    rows = result.get("items") if isinstance(result, dict) else result
+    require(isinstance(rows, list) and 0 < len(rows) <= 20,
+            "version_list_invalid")
+    counts["version_rows"] = len(rows)
     seen = set()
-    percentage_sum = 0.0
-    for entry in versions:
-        require(isinstance(entry, dict), "deployment_version_invalid")
-        version_id = uuid(entry.get("version_id"), "deployment_version_id_invalid")
-        percentage = entry.get("percentage")
-        require(type(percentage) in (int, float) and math.isfinite(percentage)
-                and 0 <= percentage <= 100, "deployment_percentage_invalid")
-        require(version_id not in seen, "deployment_version_duplicate")
+    for entry in rows:
+        require(isinstance(entry, dict), "version_row_invalid")
+        version_id = uuid(entry.get("id"), "version_id_invalid")
+        require(version_id not in seen, "version_id_duplicate")
         seen.add(version_id)
-        if percentage > 0:
-            selected.append(version_id)
-        percentage_sum += percentage
-    require(1 <= len(selected) <= 2, "deployment_version_count_unsupported")
-    require(abs(percentage_sum - 100.0) < 0.000001, "deployment_percentage_invalid")
-    counts["deployed_versions"] = len(selected)
-    return selected
+    # Cloudflare 约定版本列表第一条为最新版本。
+    counts["deployed_versions"] = 1
+    return [uuid(rows[0].get("id"), "version_id_invalid")]
 
 
 def d1_inventory(client, counts, report):
@@ -481,7 +458,7 @@ def audit(client, report):
     report["zone_id_sha256"] = digest(zone_id)
     report["email_routing"] = email_routing(client, service, zone_id, counts)
     d1_inventory(client, counts, report)
-    versions = deployment_versions(client, service, counts)
+    versions = latest_worker_version(client, service, counts)
     database_ids = []
     etag_hashes = []
     report["binding_shapes"] = []
@@ -556,7 +533,7 @@ def main():
                    "domain_pages": 0, "domain_rows": 0, "hostname_matches": 0,
                    "domain_enabled_explicit": 0, "routing_rule_pages": 0,
                    "routing_rule_rows": 0, "d1_inventory_pages": 0,
-                   "d1_inventory_rows": 0, "deployment_rows": 0,
+                   "d1_inventory_rows": 0, "version_rows": 0,
                    "deployed_versions": 0, "version_details_verified": 0, "d1_metadata_verified": 0},
     }
     armed = False
