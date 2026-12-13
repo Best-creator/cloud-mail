@@ -49,7 +49,8 @@ PATH_PATTERN = re.compile(
 ZONE_PATH_PATTERN = re.compile(
     r"/client/v4/zones/[a-fA-F0-9]{32}/(?:"
     r"email/routing/rules\?page=[1-3]&per_page=50&enabled=true|"
-    r"email/routing/rules/catch_all)\Z"
+    r"email/routing/rules/catch_all|"
+    r"workers/routes)\Z"
 )
 
 
@@ -337,6 +338,60 @@ def email_routing(client, service, zone_id, counts):
     return report
 
 
+def worker_routes(client, service, zone_id, counts):
+    report = {
+        "status": "not_checked",
+        "route_count": 0,
+        "target_hostname_route_count": 0,
+        "target_hostname_same_service_count": 0,
+        "target_hostname_other_service_count": 0,
+    }
+    try:
+        rows = client.read(
+            "/client/v4/zones/" + zone_id + "/workers/routes"
+        ).get("result")
+        require(isinstance(rows, list) and len(rows) <= 1000,
+                "worker_routes_invalid")
+        counts["worker_route_rows"] = len(rows)
+        report["route_count"] = len(rows)
+        report["route_shapes"] = []
+        other_services = set()
+        for row in rows:
+            require(isinstance(row, dict), "worker_route_row_invalid")
+            pattern = row.get("pattern")
+            script = row.get("script")
+            require(isinstance(pattern, str) and 1 <= len(pattern) <= 1024,
+                    "worker_route_pattern_invalid")
+            require(isinstance(script, str) and SERVICE_PATTERN.fullmatch(script),
+                    "worker_route_script_invalid")
+            report["route_shapes"].append({
+                "pattern_sha256": digest(pattern),
+                "script_sha256": digest(script),
+                "same_service": script == service,
+            })
+            normalized = pattern.lower()
+            if normalized in {HOSTNAME, HOSTNAME + "/*"}:
+                report["target_hostname_route_count"] += 1
+                if script == service:
+                    report["target_hostname_same_service_count"] += 1
+                else:
+                    report["target_hostname_other_service_count"] += 1
+                    other_services.add(digest(script))
+        if other_services:
+            report["other_service_sha256"] = sorted(other_services)
+            report["status"] = "target_hostname_other_service_route"
+        else:
+            report["status"] = "target_hostname_unshadowed"
+    except AuditFailure as failure:
+        if failure.http_status != 403:
+            raise
+        report["status"] = "permission_denied"
+        report["http_status"] = 403
+        if failure.error_codes:
+            report["cloudflare_error_codes"] = failure.error_codes
+    return report
+
+
 def binding_shape(entry):
     if not isinstance(entry, dict):
         return {"object": False, "python_type": type(entry).__name__}
@@ -481,6 +536,7 @@ def audit(client, report):
     report["script_matches_default_name"] = service == DEFAULT_SCRIPT_NAME
     report["zone_id_sha256"] = digest(zone_id)
     report["email_routing"] = email_routing(client, service, zone_id, counts)
+    report["worker_routes"] = worker_routes(client, service, zone_id, counts)
     d1_inventory(client, counts, report)
     versions = latest_worker_version(client, service, counts)
     database_ids = []
@@ -557,7 +613,8 @@ def main():
                    "domain_pages": 0, "domain_rows": 0, "hostname_matches": 0,
                    "domain_enabled_explicit": 0, "routing_rule_pages": 0,
                    "routing_rule_rows": 0, "d1_inventory_pages": 0,
-                   "d1_inventory_rows": 0, "version_rows": 0,
+                   "d1_inventory_rows": 0, "worker_route_rows": 0,
+                   "version_rows": 0,
                    "deployed_versions": 0, "version_details_verified": 0, "d1_metadata_verified": 0},
     }
     armed = False
