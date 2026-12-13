@@ -33,7 +33,7 @@ export default {
 		if (url.pathname.startsWith('/api/')) {
 			url.pathname = url.pathname.replace('/api', '')
 			req = new Request(url.toString(), req)
-			return app.fetch(req, env, ctx);
+			return app.request(req, undefined, env, ctx);
 		}
 
 		 if (['/static/','/attachments/'].some(p => url.pathname.startsWith(p))) {
