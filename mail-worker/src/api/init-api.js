@@ -15,6 +15,7 @@ app.get('/health/bindings', (c) => {
 	}
 	return c.json({
 		ok: true,
+		buildMarker: 'runtime-bindings-20261213-v2',
 		bridgeHit: c.get('requestEnvBridgeHit') === true,
 		keys: Object.keys(c.env).sort(),
 		db: {
