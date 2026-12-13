@@ -234,11 +234,30 @@ jobs:
           echo "✅ Setup completed."
 
       - name: 🔎 核验生产版本 / Verify production deployment
+        id: deployment_status
         working-directory: ./mail-worker
         env:
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
-        run: pnpm wrangler deployments status --name "$NAME" --json
+        run: |
+          pnpm wrangler deployments status --name "$NAME" --json | tee deployment.json
+          VERSION_ID=$(jq -r '.versions[0].version_id // empty' deployment.json)
+          if [ -z "$VERSION_ID" ]; then
+            echo "❌ Current deployment version ID is missing."
+            exit 1
+          fi
+          echo "version_id=$VERSION_ID" >> "$GITHUB_OUTPUT"
+
+      - name: 🚦 固定生产版本 / Pin production version
+        working-directory: ./mail-worker
+        env:
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+        run: |
+          pnpm wrangler versions deploy \
+            "${{ steps.deployment_status.outputs.version_id }}@100%" \
+            --name "$NAME" \
+            --yes
 
       - name: 🔗 重新附加生产域名 / Reattach production domain
         shell: bash
