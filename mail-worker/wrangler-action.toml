@@ -43,5 +43,8 @@ linuxdo_client_secret = "${LINUXDO_CLIENT_SECRET}"
 linuxdo_callback_url = "${LINUXDO_CALLBACK_URL}"
 linuxdo_switch = "${LINUXDO_SWITCH}"
 
+GATEWAY_RESOURCE_OWNER_ID = "${GATEWAY_RESOURCE_OWNER_ID}"
+GATEWAY_RESOURCE_DOMAINS = '${GATEWAY_RESOURCE_DOMAINS}'
+
 [build]
 command = "pnpm --prefix ../mail-vue install && pnpm --prefix ../mail-vue run build"

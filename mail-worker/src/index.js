@@ -1,3 +1,4 @@
+import { handleGatewayResource } from './gateway-resource.mjs';
 import app from './hono/webs';
 import { email } from './email/email';
 import userService from './service/user-service';
@@ -9,6 +10,10 @@ export default {
 	 async fetch(req, env, ctx) {
 
 		const url = new URL(req.url)
+
+		if (url.pathname === '/api/gateway-resource/v1' || url.pathname.startsWith('/api/gateway-resource/v1/')) {
+			return handleGatewayResource(req, env);
+		}
 
 		if (url.pathname.startsWith('/api/')) {
 			url.pathname = url.pathname.replace('/api', '')

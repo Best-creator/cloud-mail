@@ -1,3 +1,4 @@
+import { gatewayReceiveDecision } from '../gateway-resource.mjs';
 import orm from '../entity/orm';
 import email from '../entity/email';
 import { attConst, emailConst, isDel, settingConst } from '../const/entity-const';
@@ -437,7 +438,28 @@ const emailService = {
 
 		for (const emailData of receiveEmailList) {
 
-			const emailRow = await orm(c).insert(email).values(emailData).returning().get();
+			const receiveDecision = await gatewayReceiveDecision(c.env, emailData.toEmail, emailData.sendEmail);
+			if (receiveDecision.managed === null) {
+				throw new Error('Gateway mailbox unavailable');
+			}
+			if (receiveDecision.managed === true && receiveDecision.allowed === false) {
+				emailData.status = emailConst.status.BOUNCED;
+				emailData.message = 'Gateway mailbox unavailable';
+				continue;
+			}
+
+			let emailRow;
+			try {
+				emailRow = await orm(c).insert(email).values(emailData).returning().get();
+			} catch (error) {
+				const receiveFailureDecision = await gatewayReceiveDecision(c.env, emailData.toEmail, emailData.sendEmail);
+				if (receiveFailureDecision.managed === true && receiveFailureDecision.allowed === false) {
+					emailData.status = emailConst.status.BOUNCED;
+					emailData.message = 'Gateway mailbox unavailable';
+					continue;
+				}
+				throw error;
+			}
 
 			//设置附件保存
 			for (const attRow of attList) {
@@ -745,8 +767,8 @@ const emailService = {
 	},
 
 	async completeReceiveAll(c) {
-		await c.env.db.prepare(`UPDATE email as e SET status = ${emailConst.status.RECEIVE} WHERE status = ${emailConst.status.SAVING} AND EXISTS (SELECT 1 FROM account WHERE account_id = e.account_id)`).run();
-		await c.env.db.prepare(`UPDATE email as e SET status = ${emailConst.status.NOONE} WHERE status = ${emailConst.status.SAVING} AND NOT EXISTS (SELECT 1 FROM account WHERE account_id = e.account_id)`).run();
+		await c.env.db.prepare(`UPDATE email as e SET status = ${emailConst.status.RECEIVE} WHERE status = ${emailConst.status.SAVING} AND EXISTS (SELECT 1 FROM account WHERE account_id = e.account_id) AND NOT EXISTS (SELECT 1 FROM gateway_mailbox_allocation g WHERE e.type = 0 AND (g.account_id = e.account_id OR g.email = e.to_email COLLATE NOCASE) AND (g.state <> 'active' OR (g.expires_at IS NOT NULL AND g.expires_at <= unixepoch()) OR g.account_id <> e.account_id OR g.owner_id <> e.user_id OR g.email <> e.to_email COLLATE NOCASE OR NOT EXISTS (SELECT 1 FROM account a JOIN user u ON u.user_id = a.user_id JOIN role r ON r.role_id = u.type WHERE a.account_id = g.account_id AND a.email = g.email COLLATE NOCASE AND a.user_id = g.owner_id AND a.is_del = 0 AND u.is_del = 0 AND u.status = 0)))`).run();
+		await c.env.db.prepare(`UPDATE email as e SET status = ${emailConst.status.NOONE} WHERE status = ${emailConst.status.SAVING} AND NOT EXISTS (SELECT 1 FROM account WHERE account_id = e.account_id) AND NOT EXISTS (SELECT 1 FROM gateway_mailbox_allocation g WHERE e.type = 0 AND (g.account_id = e.account_id OR g.email = e.to_email COLLATE NOCASE) AND (g.state <> 'active' OR (g.expires_at IS NOT NULL AND g.expires_at <= unixepoch()) OR g.account_id <> e.account_id OR g.owner_id <> e.user_id OR g.email <> e.to_email COLLATE NOCASE OR NOT EXISTS (SELECT 1 FROM account a JOIN user u ON u.user_id = a.user_id JOIN role r ON r.role_id = u.type WHERE a.account_id = g.account_id AND a.email = g.email COLLATE NOCASE AND a.user_id = g.owner_id AND a.is_del = 0 AND u.is_del = 0 AND u.status = 0)))`).run();
 	},
 
 	async batchDelete(c, params) {

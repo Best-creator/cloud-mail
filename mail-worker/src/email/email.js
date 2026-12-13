@@ -1,3 +1,4 @@
+import { gatewayReceiveDecision } from '../gateway-resource.mjs';
 import PostalMime from 'postal-mime';
 import emailService from '../service/email-service';
 import accountService from '../service/account-service';
@@ -35,6 +36,15 @@ export async function email(message, env, ctx) {
 			return;
 		}
 
+
+		const receiveDecision = await gatewayReceiveDecision(env, message.to, message.from);
+		if (receiveDecision.managed === null) {
+			throw new Error('Gateway mailbox unavailable');
+		}
+		if (receiveDecision.managed === true && receiveDecision.allowed === false) {
+			message.setReject('Gateway mailbox unavailable');
+			return;
+		}
 
 		const reader = message.raw.getReader();
 		let content = '';
@@ -116,7 +126,17 @@ export async function email(message, env, ctx) {
 			}
 		}
 
-		let emailRow = await emailService.receive({ env }, params, cidAttachments, r2Domain);
+		let emailRow;
+		try {
+			emailRow = await emailService.receive({ env }, params, cidAttachments, r2Domain);
+		} catch (error) {
+			const receiveFailureDecision = await gatewayReceiveDecision(env, message.to, message.from);
+			if (receiveFailureDecision.managed === true && receiveFailureDecision.allowed === false) {
+				message.setReject('Gateway mailbox unavailable');
+				return;
+			}
+			throw error;
+		}
 
 		attachments.forEach(attachment => {
 			attachment.emailId = emailRow.emailId;
@@ -133,6 +153,14 @@ export async function email(message, env, ctx) {
 		}
 
 		emailRow = await emailService.completeReceive({ env }, account ? emailConst.status.RECEIVE : emailConst.status.NOONE, emailRow.emailId);
+
+		const forwardDecision = await gatewayReceiveDecision(env, message.to, message.from);
+		if (forwardDecision.managed === null) {
+			throw new Error('Gateway mailbox unavailable');
+		}
+		if (forwardDecision.managed === true && forwardDecision.allowed === false) {
+			return;
+		}
 
 
 		if (ruleType === settingConst.ruleType.RULE) {
