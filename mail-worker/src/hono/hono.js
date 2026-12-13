@@ -4,6 +4,7 @@ const requestEnvironments = new WeakMap();
 
 app.use('*', async (c, next) => {
 	const requestEnv = requestEnvironments.get(c.req.raw);
+	c.set('requestEnvBridgeHit', Boolean(requestEnv));
 	if (requestEnv) {
 		c.env = requestEnv;
 	}

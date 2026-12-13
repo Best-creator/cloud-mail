@@ -15,6 +15,7 @@ app.get('/health/bindings', (c) => {
 	}
 	return c.json({
 		ok: true,
+		bridgeHit: c.get('requestEnvBridgeHit') === true,
 		keys: Object.keys(c.env).sort(),
 		db: {
 			present: Boolean(c.env.db),
