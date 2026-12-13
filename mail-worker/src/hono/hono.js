@@ -53,5 +53,8 @@ export function bindRequestEnvironment(request, env) {
 export function releaseRequestEnvironment(bridgeId) {
 	requestEnvironments.delete(bridgeId);
 }
+export function resolveRequestEnvironment(bridgeId) {
+	return bridgeId ? requestEnvironments.get(bridgeId) : undefined;
+}
 
 

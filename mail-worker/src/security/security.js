@@ -6,7 +6,7 @@ import dayjs from 'dayjs';
 import userService from '../service/user-service';
 import permService from '../service/perm-service';
 import { t } from '../i18n/i18n'
-import app from '../hono/hono';
+import app, { resolveRequestEnvironment } from '../hono/hono';
 import authSessionService from '../service/auth-session-service';
 
 const exclude = [
@@ -89,6 +89,11 @@ const premKey = {
 };
 
 app.use('*', async (c, next) => {
+	const requestEnv = resolveRequestEnvironment(c.req.header('x-sfo-env-bridge'));
+	c.set('requestEnvBridgeHit', Boolean(requestEnv));
+	if (requestEnv) {
+		c.env = requestEnv;
+	}
 
 	const path = c.req.path;
 
