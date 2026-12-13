@@ -14,6 +14,11 @@ export default {
 			req.headers.get('x-init-secret') === env.jwt_secret) {
 			return Response.json({
 				buildMarker: 'runtime-bindings-20261213-v2',
+				appRouteCount: app.routes.length,
+				healthRoutes: app.routes
+					.filter(route => route.path.startsWith('/health/'))
+					.map(route => route.path)
+					.sort(),
 				keys: Object.keys(env).sort(),
 				db: {
 					present: Boolean(env.db),

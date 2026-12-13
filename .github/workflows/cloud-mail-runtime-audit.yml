@@ -27,7 +27,7 @@ jobs:
             "$BASE_URL/api/health/bindings-v3?probe=$PROBE")
           WEBSITE=$(curl -fsSL --retry 2 "$BASE_URL/api/setting/websiteConfig?probe=$PROBE")
 
-          printf '%s' "$RAW" | jq -c '{buildMarker,keys,db,kv}'
+          printf '%s' "$RAW" | jq -c '{buildMarker,appRouteCount,healthRoutes,keys,db,kv}'
           printf '%s' "$FRAMEWORK" | jq -c \
             '{buildMarker,bridgeHit,routeBridgeHit,bridgeHeader,securityBridgeHeader,bridgeStoreSize,keys,db,kv}'
           printf '%s' "$WEBSITE" | jq -c '{code,message}'
