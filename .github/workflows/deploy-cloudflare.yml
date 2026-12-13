@@ -207,7 +207,7 @@ jobs:
         run: |
           CONFIG_FILE="wrangler-action.toml"
           if grep -Fq '${D1_DATABASE_ID}' "$CONFIG_FILE" || \
-             ! grep -Eq '^database_id = "[a-f0-9-]{36}"$' "$CONFIG_FILE"; then
+             ! grep -Eq '^database_id = "[a-f0-9-]{36}"([[:space:]]|$)' "$CONFIG_FILE"; then
             echo "❌ D1 database binding was not generated."
             exit 1
           fi
