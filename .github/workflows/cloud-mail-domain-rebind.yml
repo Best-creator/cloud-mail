@@ -11,6 +11,11 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 3
     steps:
+      - name: Check out the rebind client
+        uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+
       - name: Reattach the existing Cloud Mail custom domain
         shell: bash
         env:
