@@ -1,0 +1,66 @@
+name: Cloud Mail Inbound Probe Prepare
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  prepare:
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - name: Create a disposable inbound mailbox
+        shell: bash
+        env:
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          D1_DATABASE_ID: ${{ secrets.D1_DATABASE_ID }}
+          ADMIN: ${{ secrets.ADMIN }}
+          CUSTOM_DOMAIN: ${{ secrets.CUSTOM_DOMAIN }}
+        run: |
+          set -euo pipefail
+          API="https://api.cloudflare.com/client/v4/accounts/$CLOUDFLARE_ACCOUNT_ID/d1/database/$D1_DATABASE_ID/query"
+          d1_query() {
+            local sql="$1"
+            local params_json="$2"
+            jq -nc --arg sql "$sql" --argjson params "$params_json" \
+              '{sql:$sql,params:$params}' |
+              curl -fsSL -X POST \
+                -H "Authorization: Bearer $CLOUDFLARE_API_TOKEN" \
+                -H "Content-Type: application/json" \
+                --data-binary @- \
+                "$API"
+          }
+
+          admin_result=$(d1_query \
+            "SELECT user_id FROM user WHERE email = ? AND is_del = 0 LIMIT 1" \
+            "$(jq -nc --arg admin "$ADMIN" '[$admin]')")
+          admin_user_id=$(printf '%s' "$admin_result" | jq -r \
+            '.result[0].results[0].user_id // empty')
+          if [ -z "$admin_user_id" ]; then
+            echo "Admin user row was not found."
+            exit 1
+          fi
+
+          mailbox="codex-inbound-${GITHUB_RUN_ID}@${CUSTOM_DOMAIN}"
+          name="codex-inbound-${GITHUB_RUN_ID}"
+          d1_query \
+            "INSERT INTO account (email, name, status, user_id, all_receive, sort, is_del) VALUES (?, ?, 0, ?, 0, 0, 0)" \
+            "$(jq -nc --arg mailbox "$mailbox" --arg name "$name" --arg user_id "$admin_user_id" \
+              '[$mailbox,$name,($user_id|tonumber)]')" >/dev/null
+
+          account_result=$(d1_query \
+            "SELECT account_id FROM account WHERE email = ? AND is_del = 0 LIMIT 1" \
+            "$(jq -nc --arg mailbox "$mailbox" '[$mailbox]')")
+          account_id=$(printf '%s' "$account_result" | jq -r \
+            '.result[0].results[0].account_id // empty')
+          if [ -z "$account_id" ]; then
+            echo "Disposable mailbox was not created."
+            exit 1
+          fi
+
+          echo "TEST_MAILBOX=$mailbox"
+          echo "### Inbound probe ready" >> "$GITHUB_STEP_SUMMARY"
+          echo "Mailbox: \`$mailbox\`" >> "$GITHUB_STEP_SUMMARY"
