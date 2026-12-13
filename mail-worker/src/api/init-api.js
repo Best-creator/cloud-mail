@@ -8,3 +8,25 @@ app.get('/init', (c) => {
 app.get('/init/:secret', (c) => {
 	return dbInit.init(c);
 })
+
+app.get('/health/bindings', (c) => {
+	if (c.req.header('x-init-secret') !== c.env.jwt_secret) {
+		return c.json({ ok: false }, 404);
+	}
+	return c.json({
+		ok: true,
+		db: {
+			present: Boolean(c.env.db),
+			type: typeof c.env.db,
+			prepare: typeof c.env.db?.prepare
+		},
+		kv: {
+			present: Boolean(c.env.kv),
+			type: typeof c.env.kv
+		},
+		assets: {
+			present: Boolean(c.env.assets),
+			type: typeof c.env.assets
+		}
+	});
+})

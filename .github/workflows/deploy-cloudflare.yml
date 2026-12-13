@@ -252,6 +252,17 @@ jobs:
             echo "❌ Preview URL not available. Please set CUSTOM_DOMAIN."
             exit 1
           fi
+
+          BINDING_CHECK=$(curl -fsSL -H "x-init-secret: $JWT_SECRET" "$WORKER_URL/api/health/bindings")
+          DB_PRESENT=$(printf '%s' "$BINDING_CHECK" | jq -r '.db.present // false')
+          DB_PREPARE=$(printf '%s' "$BINDING_CHECK" | jq -r '.db.prepare // "undefined"')
+          KV_PRESENT=$(printf '%s' "$BINDING_CHECK" | jq -r '.kv.present // false')
+          ASSETS_PRESENT=$(printf '%s' "$BINDING_CHECK" | jq -r '.assets.present // false')
+          echo "Binding check: db=$DB_PRESENT prepare=$DB_PREPARE kv=$KV_PRESENT assets=$ASSETS_PRESENT"
+          if [ "$DB_PRESENT" != "true" ] || [ "$DB_PREPARE" != "function" ] || [ "$KV_PRESENT" != "true" ]; then
+            echo "❌ Production bindings are incomplete."
+            exit 1
+          fi
           
           HTTP_CODE=$(curl -sL -w "%{http_code}" -o response.txt -H "x-init-secret: $JWT_SECRET" "$WORKER_URL/api/init")
           RESPONSE_BODY=$(cat response.txt)
