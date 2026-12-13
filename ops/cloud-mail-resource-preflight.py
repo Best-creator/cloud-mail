@@ -16,11 +16,14 @@ API = (
 )
 
 
-def query(sql):
+def query(sql, params=None):
+    body = {"sql": sql}
+    if params is not None:
+        body["params"] = params
     request = urllib.request.Request(
         API,
         method="POST",
-        data=json.dumps({"sql": sql}).encode("utf-8"),
+        data=json.dumps(body).encode("utf-8"),
         headers={
             "Authorization": "Bearer " + os.environ["CLOUDFLARE_API_TOKEN"],
             "Content-Type": "application/json",
@@ -59,6 +62,14 @@ def main():
         "account_id", "email", "user_id", "is_del", "status",
         "name", "all_receive", "sort",
     }
+    admin_user_id = None
+    if os.environ.get("ADMIN"):
+        rows = query(
+            "SELECT user_id FROM user WHERE email = ? AND is_del = 0 LIMIT 1",
+            [os.environ["ADMIN"]],
+        )
+        if len(rows) == 1:
+            admin_user_id = rows[0].get("user_id")
     if expect_applied:
         schema_version = query(
             "SELECT version FROM gateway_resource_schema LIMIT 1"
@@ -87,6 +98,7 @@ def main():
             "schema_version_verified": schema_version == [{"version": 1}],
             "unique_email_index_verified": index == [{"name": "idx_account_email_nocase"}],
             "gateway_tables_verified": existing == expected_tables,
+            "admin_user_id": admin_user_id,
             "values_returned": False,
         }, ensure_ascii=True, sort_keys=True))
         return 0 if status else 2
@@ -103,6 +115,7 @@ def main():
         "required_columns_present": required_columns <= columns,
         "missing_required_columns": sorted(required_columns - columns),
         "existing_gateway_tables": sorted(existing),
+        "admin_user_id": admin_user_id,
         "values_returned": False,
     }
     print(json.dumps(result, ensure_ascii=True, sort_keys=True))
