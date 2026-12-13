@@ -1,0 +1,51 @@
+name: Cloud Mail Inbound Probe Cleanup
+
+on:
+  workflow_dispatch:
+    inputs:
+      mailbox:
+        description: Disposable codex-inbound mailbox to remove
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  cleanup:
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - name: Remove the disposable mailbox
+        shell: bash
+        env:
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          D1_DATABASE_ID: ${{ secrets.D1_DATABASE_ID }}
+          MAILBOX: ${{ inputs.mailbox }}
+        run: |
+          set -euo pipefail
+          if [[ ! "$MAILBOX" =~ ^codex-inbound-[0-9]+@[A-Za-z0-9.-]+$ ]]; then
+            echo "Refusing to remove a non-probe mailbox."
+            exit 1
+          fi
+          API="https://api.cloudflare.com/client/v4/accounts/$CLOUDFLARE_ACCOUNT_ID/d1/database/$D1_DATABASE_ID/query"
+          d1_query() {
+            local sql="$1"
+            local params_json="$2"
+            jq -nc --arg sql "$sql" --argjson params "$params_json" \
+              '{sql:$sql,params:$params}' |
+              curl -fsSL -X POST \
+                -H "Authorization: Bearer $CLOUDFLARE_API_TOKEN" \
+                -H "Content-Type: application/json" \
+                --data-binary @- \
+                "$API"
+          }
+
+          params=$(jq -nc --arg mailbox "$MAILBOX" '[$mailbox]')
+          d1_query \
+            "DELETE FROM email WHERE account_id IN (SELECT account_id FROM account WHERE email = ?)" \
+            "$params" >/dev/null
+          result=$(d1_query "DELETE FROM account WHERE email = ?" "$params")
+          changes=$(printf '%s' "$result" | jq -r '.result[0].meta.changes // 0')
+          echo "Removed probe account rows: $changes"
