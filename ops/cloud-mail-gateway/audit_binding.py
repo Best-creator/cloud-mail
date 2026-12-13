@@ -265,6 +265,29 @@ def audit(client, report):
         require(isinstance(resources, dict), "version_resources_invalid")
         bindings = resources.get("bindings")
         require(isinstance(bindings, list) and len(bindings) <= 100, "version_bindings_invalid")
+        binding_objects = [entry for entry in bindings if isinstance(entry, dict)]
+        # 诊断只统计同一对象的字段交集；别名仅用于计数，不能代替下方严格绑定核验。
+        candidates = [entry for entry in binding_objects
+                      if entry.get("type") in ("d1", "D1")
+                      and (entry.get("name") in ("db", "DB")
+                           or entry.get("binding") in ("db", "DB"))]
+        diagnostics = {
+            "version_binding_count": len(bindings),
+            "expected_name_db_count": sum(entry.get("name") == "db" for entry in binding_objects),
+            "name_DB_count": sum(entry.get("name") == "DB" for entry in binding_objects),
+            "type_d1_count": sum(entry.get("type") == "d1" for entry in binding_objects),
+            "type_D1_count": sum(entry.get("type") == "D1" for entry in binding_objects),
+            "candidate_binding_count": len(candidates),
+            "exact_type_name_count": sum(entry.get("type") == "d1" and entry.get("name") == "db"
+                                         for entry in binding_objects),
+            "type_and_name_alias_count": sum(entry.get("name") in ("db", "DB") for entry in candidates),
+            "type_and_binding_alias_count": sum(entry.get("binding") in ("db", "DB") for entry in candidates),
+            "binding_property_count": sum("binding" in entry for entry in candidates),
+            "id_property_count": sum("id" in entry for entry in candidates),
+            "database_id_property_count": sum("database_id" in entry for entry in candidates),
+        }
+        for name, value in diagnostics.items():
+            counts[name] = counts.get(name, 0) + value
         matches = [entry for entry in bindings if isinstance(entry, dict)
                    and entry.get("type") == "d1" and entry.get("name") == "db"]
         require(len(matches) == 1, "version_db_binding_not_unique")
