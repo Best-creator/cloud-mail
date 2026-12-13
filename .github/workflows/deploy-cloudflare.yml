@@ -240,6 +240,45 @@ jobs:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
         run: pnpm wrangler deployments status --name "$NAME" --json
 
+      - name: 🔗 重新附加生产域名 / Reattach production domain
+        shell: bash
+        env:
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CUSTOM_DOMAIN: ${{ secrets.CUSTOM_DOMAIN }}
+        run: |
+          set -euo pipefail
+          BASE_URL="https://api.cloudflare.com/client/v4/accounts/$CLOUDFLARE_ACCOUNT_ID"
+          DOMAINS=$(curl -fsSL -H "Authorization: Bearer $CLOUDFLARE_API_TOKEN" \
+            "$BASE_URL/workers/domains?page=1&per_page=100")
+          EXISTING=$(printf '%s' "$DOMAINS" | jq -c \
+            --arg hostname "$CUSTOM_DOMAIN" \
+            '[.result[] | select(.hostname == $hostname)] | if length == 1 then .[0] else error("domain_binding_not_unique") end')
+          SERVICE=$(printf '%s' "$EXISTING" | jq -r '.service')
+          ZONE_ID=$(printf '%s' "$EXISTING" | jq -r '.zone_id')
+          ZONE_NAME=$(printf '%s' "$EXISTING" | jq -r '.zone_name')
+          if [ "$SERVICE" != "$NAME" ]; then
+            echo "❌ Unexpected Worker service: $SERVICE"
+            exit 1
+          fi
+          PAYLOAD=$(jq -nc \
+            --arg hostname "$CUSTOM_DOMAIN" \
+            --arg service "$SERVICE" \
+            --arg zone_id "$ZONE_ID" \
+            --arg zone_name "$ZONE_NAME" \
+            '{enabled:true,hostname:$hostname,previews_enabled:false,service:$service,zone_id:$zone_id,zone_name:$zone_name}')
+          RESPONSE=$(curl -fsSL -X PUT \
+            -H "Authorization: Bearer $CLOUDFLARE_API_TOKEN" \
+            -H "Content-Type: application/json" \
+            --data "$PAYLOAD" \
+            "$BASE_URL/workers/domains")
+          printf '%s' "$RESPONSE" | jq -e \
+            --arg hostname "$CUSTOM_DOMAIN" \
+            --arg service "$SERVICE" \
+            '.success == true and .result.hostname == $hostname and .result.service == $service and .result.enabled == true' \
+            >/dev/null
+          echo "✅ Production domain reattached."
+
       - name: ♻️ 初始化数据库 / Initialize database
         run: |
           echo "🛠️ Starting database initialization..."
