@@ -10,6 +10,26 @@ export default {
 
 		const url = new URL(req.url)
 
+		if (url.pathname === '/api/health/raw-bindings' &&
+			req.headers.get('x-init-secret') === env.jwt_secret) {
+			return Response.json({
+				keys: Object.keys(env).sort(),
+				db: {
+					present: Boolean(env.db),
+					type: typeof env.db,
+					prepare: typeof env.db?.prepare
+				},
+				kv: {
+					present: Boolean(env.kv),
+					type: typeof env.kv
+				},
+				assets: {
+					present: Boolean(env.assets),
+					type: typeof env.assets
+				}
+			});
+		}
+
 		if (url.pathname.startsWith('/api/')) {
 			url.pathname = url.pathname.replace('/api', '')
 			req = new Request(url.toString(), req)
