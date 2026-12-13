@@ -292,7 +292,7 @@ jobs:
             exit 1
           fi
 
-          BINDING_CHECK=$(curl -fsSL -H "x-init-secret: $JWT_SECRET" "$WORKER_URL/api/health/bindings?probe=$GITHUB_RUN_ID")
+          BINDING_CHECK=$(curl -fsSL -H "x-init-secret: $JWT_SECRET" "$WORKER_URL/api/health/bindings-v3?probe=$GITHUB_RUN_ID")
           RAW_BINDING_CHECK=$(curl -fsSL -H "x-init-secret: $JWT_SECRET" "$WORKER_URL/api/health/raw-bindings?probe=$GITHUB_RUN_ID")
           FRAMEWORK_BUILD_MARKER=$(printf '%s' "$BINDING_CHECK" | jq -r '.buildMarker // "missing"')
           RAW_BUILD_MARKER=$(printf '%s' "$RAW_BINDING_CHECK" | jq -r '.buildMarker // "missing"')

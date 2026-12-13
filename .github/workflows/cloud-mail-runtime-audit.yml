@@ -24,7 +24,7 @@ jobs:
           RAW=$(curl -fsSL --retry 2 -H "x-init-secret: $JWT_SECRET" \
             "$BASE_URL/api/health/raw-bindings?probe=$PROBE")
           FRAMEWORK=$(curl -fsSL --retry 2 -H "x-init-secret: $JWT_SECRET" \
-            "$BASE_URL/api/health/bindings?probe=$PROBE")
+            "$BASE_URL/api/health/bindings-v3?probe=$PROBE")
           WEBSITE=$(curl -fsSL --retry 2 "$BASE_URL/api/setting/websiteConfig?probe=$PROBE")
 
           printf '%s' "$RAW" | jq -c '{buildMarker,keys,db,kv}'

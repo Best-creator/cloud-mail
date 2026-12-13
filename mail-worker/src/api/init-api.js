@@ -13,6 +13,17 @@ app.use('/health/bindings', async (c, next) => {
 	await next();
 });
 
+app.use('/health/bindings-v3', async (c, next) => {
+	const bridgeId = c.req.header('x-sfo-env-bridge');
+	const requestEnv = resolveRequestEnvironment(bridgeId);
+	c.set('requestRouteBridgeHit', Boolean(requestEnv));
+	c.set('requestRouteBridgeHeader', Boolean(bridgeId));
+	if (requestEnv) {
+		c.env = requestEnv;
+	}
+	await next();
+});
+
 app.get('/init', (c) => {
 	return dbInit.init(c);
 })
@@ -21,7 +32,7 @@ app.get('/init/:secret', (c) => {
 	return dbInit.init(c);
 })
 
-app.get('/health/bindings', (c) => {
+function bindingHealth(c) {
 	if (c.req.header('x-init-secret') !== c.env.jwt_secret) {
 		return c.json({ ok: false }, 404);
 	}
@@ -48,4 +59,7 @@ app.get('/health/bindings', (c) => {
 			type: typeof c.env.assets
 		}
 	});
-})
+}
+
+app.get('/health/bindings', bindingHealth);
+app.get('/health/bindings-v3', bindingHealth);

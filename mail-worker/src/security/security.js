@@ -89,6 +89,7 @@ const premKey = {
 };
 
 app.use('*', async (c, next) => {
+	c.header('Cache-Control', 'no-store');
 	const bridgeId = c.req.header('x-sfo-env-bridge');
 	const requestEnv = resolveRequestEnvironment(bridgeId);
 	c.set('requestEnvBridgeHit', Boolean(requestEnv));
