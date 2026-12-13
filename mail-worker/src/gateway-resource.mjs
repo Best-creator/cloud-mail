@@ -13,7 +13,7 @@ const CREATE = ['provider_id', 'operation_id', ...BINDING, 'mailbox_domain', 'ma
   'lease_mode', 'expires_at', 'natural_key', 'request_digest'];
 const TERMINATE = ['provider_id', 'operation_id', ...BINDING, 'mailbox_ref', 'action', 'request_digest'];
 const METADATA = [...BINDING, 'mailbox_ref', 'after', 'before', 'limit', 'cursor', 'sender_domains'];
-const VERIFICATION_CODE = ['provider_id', ...BINDING, 'mailbox_ref', 'after'];
+const VERIFICATION_CODE = ['provider_id', ...BINDING, 'mailbox_ref', 'after', 'request_digest'];
 
 class SafeError extends Error {
   constructor(code, status = 400) { super(code); this.code = code; this.status = status; }
@@ -344,6 +344,7 @@ async function verificationCode(env, request) {
   requireValue(validRef(request.mailbox_ref), 'invalid_verification_lookup');
   requireValue(positive(request.after) && request.after <= now()
     && now() - request.after <= 3600, 'invalid_verification_window');
+  await verifyDigest(request);
   const row = await allocation(env, request.mailbox_ref);
   requireValue(row, 'resource_not_found', 404);
   requireValue(matchBinding(row, request), 'allocation_binding_mismatch', 403);
