@@ -25,10 +25,17 @@ MAX_RESPONSE_BYTES = 512 * 1024
 MAX_DOMAIN_BYTES = 256 * 1024
 MAX_DOMAIN_PAGES = 4
 MAX_PAGE_ROWS = 100
+MAX_ROUTING_PAGES = 3
+MAX_ROUTING_ROWS = 150
 PREFIX = "CLOUD_MAIL_BINDING_AUDIT_JSON="
 ACCOUNT_PATTERN = re.compile(r"[a-fA-F0-9]{32}\Z")
 UUID_PATTERN = re.compile(r"[a-fA-F0-9]{8}-[a-fA-F0-9]{4}-[a-fA-F0-9]{4}-[a-fA-F0-9]{4}-[a-fA-F0-9]{12}\Z")
 SERVICE_PATTERN = re.compile(r"[a-z0-9_][a-z0-9_-]{0,62}\Z")
+SAFE_BINDING_TYPES = {
+    "d1", "D1", "kv_namespace", "r2_bucket", "plain_text", "secret_text",
+    "json", "assets", "service", "durable_object_namespace",
+}
+SAFE_SCRIPT_HANDLERS = {"fetch", "scheduled", "email", "queue", "tail", "trace"}
 PATH_PATTERN = re.compile(
     r"/client/v4/accounts/[a-fA-F0-9]{32}/(?:"
     r"workers/domains\?page=[1-4]&per_page=100|"
@@ -36,6 +43,11 @@ PATH_PATTERN = re.compile(
     r"workers/scripts/[a-z0-9_][a-z0-9_-]{0,62}/versions/"
     r"[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}|"
     r"d1/database/[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12})\Z"
+)
+ZONE_PATH_PATTERN = re.compile(
+    r"/client/v4/zones/[a-fA-F0-9]{32}/(?:"
+    r"email/routing/rules\?page=[1-3]&per_page=50&enabled=true|"
+    r"email/routing/rules/catch_all)\Z"
 )
 
 
@@ -92,9 +104,9 @@ class ReadOnlyClient:
         require(remaining > 0, "deadline_exceeded")
         return min(SOCKET_SECONDS, remaining)
 
-    def get(self, suffix, *, domains=False):
-        path = "/client/v4/accounts/" + self.account + suffix
-        require(PATH_PATTERN.fullmatch(path), "request_path_rejected")
+    def read(self, path, *, domains=False):
+        require(PATH_PATTERN.fullmatch(path) or ZONE_PATH_PATTERN.fullmatch(path),
+                "request_path_rejected")
         require(self.counts["requests"] < 8, "request_count_exceeded")
         available = MAX_RESPONSE_BYTES - self.counts["response_bytes"]
         if domains:
@@ -153,6 +165,9 @@ class ReadOnlyClient:
         finally:
             connection.close()
 
+    def get(self, suffix, *, domains=False):
+        return self.read("/client/v4/accounts/" + self.account + suffix, domains=domains)
+
 
 def collect_domain(client, counts):
     matches = []
@@ -203,7 +218,167 @@ def collect_domain(client, counts):
     require(selected.get("environment") == "production", "domain_environment_unsupported")
     service = selected.get("service")
     require(isinstance(service, str) and SERVICE_PATTERN.fullmatch(service), "domain_service_invalid")
-    return service
+    zone_id = selected.get("zone_id")
+    require(isinstance(zone_id, str) and ACCOUNT_PATTERN.fullmatch(zone_id),
+            "domain_zone_id_invalid")
+    return service, zone_id
+
+
+def collect_routing_rows(client, zone_id, counts):
+    rows = []
+    total_expected = None
+    complete = False
+    for page in range(1, MAX_ROUTING_PAGES + 1):
+        envelope = client.read(
+            "/client/v4/zones/" + zone_id +
+            "/email/routing/rules?page=" + str(page) + "&per_page=50&enabled=true"
+        )
+        counts["routing_rule_pages"] += 1
+        current = envelope.get("result")
+        require(isinstance(current, list) and len(current) <= 50, "routing_rule_list_invalid")
+        rows.extend(current)
+        counts["routing_rule_rows"] += len(current)
+        require(len(rows) <= MAX_ROUTING_ROWS, "routing_rule_budget_exceeded")
+        metadata = envelope.get("result_info", {})
+        require(isinstance(metadata, dict), "routing_rule_pagination_invalid")
+        if "total_count" in metadata:
+            value = metadata["total_count"]
+            require(type(value) is int and 0 <= value <= MAX_ROUTING_ROWS,
+                    "routing_rule_pagination_budget_exceeded")
+            require(total_expected is None or total_expected == value,
+                    "routing_rule_pagination_changed")
+            total_expected = value
+            if len(rows) == value:
+                complete = True
+        elif not any(key in metadata for key in ("page", "per_page", "total_pages")):
+            require(page == 1 and total_expected is None, "routing_rule_pagination_changed")
+            complete = True
+        elif not current:
+            complete = True
+        if complete:
+            break
+    require(complete, "routing_rule_pagination_incomplete")
+    return rows
+
+
+def action_type(value):
+    return value if isinstance(value, str) and value in {"worker", "forward", "drop", "reject"} else "other"
+
+
+def email_routing(client, service, zone_id, counts):
+    report = {
+        "status": "not_checked",
+        "explicit_rule_count": 0,
+        "explicit_worker_action_count": 0,
+        "explicit_target_worker_rule_count": 0,
+        "catch_all_enabled": False,
+        "catch_all_worker_action": False,
+        "catch_all_target_matches": False,
+    }
+    try:
+        rows = collect_routing_rows(client, zone_id, counts)
+        report["explicit_rule_count"] = len(rows)
+        action_counts = {}
+        for row in rows:
+            require(isinstance(row, dict), "routing_rule_row_invalid")
+            actions = row.get("actions")
+            require(isinstance(actions, list) and len(actions) <= 10,
+                    "routing_rule_actions_invalid")
+            target_matches = False
+            for action in actions:
+                require(isinstance(action, dict), "routing_rule_action_invalid")
+                kind = action_type(action.get("type"))
+                action_counts[kind] = action_counts.get(kind, 0) + 1
+                if kind != "worker":
+                    continue
+                report["explicit_worker_action_count"] += 1
+                values = action.get("value")
+                require(isinstance(values, list) and len(values) == 1 and
+                        isinstance(values[0], str), "routing_worker_action_invalid")
+                if values[0] == service:
+                    target_matches = True
+            if target_matches:
+                report["explicit_target_worker_rule_count"] += 1
+        report["action_type_counts"] = dict(sorted(action_counts.items()))
+
+        catch_all = client.read(
+            "/client/v4/zones/" + zone_id + "/email/routing/rules/catch_all"
+        ).get("result")
+        require(isinstance(catch_all, dict), "catch_all_rule_invalid")
+        report["catch_all_enabled"] = catch_all.get("enabled") is True
+        actions = catch_all.get("actions")
+        require(isinstance(actions, list) and len(actions) <= 10,
+                "catch_all_actions_invalid")
+        for action in actions:
+            require(isinstance(action, dict), "catch_all_action_invalid")
+            if action.get("type") != "worker":
+                continue
+            report["catch_all_worker_action"] = True
+            values = action.get("value")
+            require(isinstance(values, list) and len(values) == 1 and
+                    isinstance(values[0], str), "catch_all_worker_action_invalid")
+            if values[0] == service:
+                report["catch_all_target_matches"] = True
+        if report["catch_all_enabled"] and report["catch_all_target_matches"]:
+            report["status"] = "catch_all_to_worker"
+        elif report["explicit_target_worker_rule_count"] > 0:
+            report["status"] = "explicit_rule_to_worker"
+        else:
+            report["status"] = "worker_target_missing"
+    except AuditFailure as failure:
+        if failure.http_status != 403:
+            raise
+        report["status"] = "permission_denied"
+        report["http_status"] = 403
+        if failure.error_codes:
+            report["cloudflare_error_codes"] = failure.error_codes
+    return report
+
+
+def binding_shape(entry):
+    if not isinstance(entry, dict):
+        return {"object": False, "python_type": type(entry).__name__}
+    kind = entry.get("type")
+    name = entry.get("name")
+    binding = entry.get("binding")
+    identifier = entry.get("id")
+    database_id = entry.get("database_id")
+    safe_keys = {
+        "type", "name", "binding", "id", "database_id", "namespace_id",
+        "bucket_name", "class_name", "service", "environment",
+    }
+    return {
+        "object": True,
+        "keys": sorted(key for key in entry if key in safe_keys),
+        "type": kind if isinstance(kind, str) and kind in SAFE_BINDING_TYPES else "other",
+        "name_is_db": name == "db",
+        "name_is_DB": name == "DB",
+        "binding_is_db": binding == "db",
+        "binding_is_DB": binding == "DB",
+        "has_id": "id" in entry,
+        "id_is_uuid": isinstance(identifier, str) and UUID_PATTERN.fullmatch(identifier) is not None,
+        "has_database_id": "database_id" in entry,
+        "database_id_is_uuid": (
+            isinstance(database_id, str) and UUID_PATTERN.fullmatch(database_id) is not None
+        ),
+    }
+
+
+def script_handlers(detail, resources):
+    script = resources.get("script", {})
+    handlers = script.get("handlers") if isinstance(script, dict) else None
+    if handlers is None and isinstance(detail.get("metadata"), dict):
+        handlers = detail["metadata"].get("handlers")
+    require(handlers is None or (isinstance(handlers, list) and len(handlers) <= 20),
+            "version_script_handlers_invalid")
+    if handlers is None:
+        return []
+    result = []
+    for handler in handlers:
+        require(isinstance(handler, str) and 1 <= len(handler) <= 64,
+                "version_script_handler_invalid")
+        result.append(handler if handler in SAFE_SCRIPT_HANDLERS else "other")
+    return sorted(set(result))
 
 
 def deployment_versions(client, service, counts):
@@ -251,12 +426,16 @@ def deployment_versions(client, service, counts):
 
 def audit(client, report):
     counts = report["counts"]
-    service = collect_domain(client, counts)
+    service, zone_id = collect_domain(client, counts)
     report["service_sha256"] = digest(service)
     report["script_matches_default_name"] = service == DEFAULT_SCRIPT_NAME
+    report["zone_id_sha256"] = digest(zone_id)
+    report["email_routing"] = email_routing(client, service, zone_id, counts)
     versions = deployment_versions(client, service, counts)
     database_ids = []
     etag_hashes = []
+    report["binding_shapes"] = []
+    report["script_handlers"] = []
     for version_id in versions:
         detail = client.get("/workers/scripts/" + service + "/versions/" + version_id).get("result")
         require(isinstance(detail, dict), "version_detail_invalid")
@@ -265,6 +444,8 @@ def audit(client, report):
         require(isinstance(resources, dict), "version_resources_invalid")
         bindings = resources.get("bindings")
         require(isinstance(bindings, list) and len(bindings) <= 100, "version_bindings_invalid")
+        report["binding_shapes"].extend(binding_shape(entry) for entry in bindings)
+        report["script_handlers"].extend(script_handlers(detail, resources))
         binding_objects = [entry for entry in bindings if isinstance(entry, dict)]
         # 诊断只统计同一对象的字段交集；别名仅用于计数，不能代替下方严格绑定核验。
         candidates = [entry for entry in binding_objects
@@ -299,6 +480,8 @@ def audit(client, report):
             require(isinstance(etag, str) and 0 < len(etag) <= 1024, "version_etag_invalid")
             etag_hashes.append(digest(etag))
         counts["version_details_verified"] += 1
+    report["script_handlers"] = sorted(set(report["script_handlers"]))
+    report["email_handler_present"] = "email" in report["script_handlers"]
     require(len(set(database_ids)) == 1, "deployed_versions_db_binding_differs")
     database_id = database_ids[0]
     metadata = client.get("/d1/database/" + database_id).get("result")
@@ -321,7 +504,8 @@ def main():
         "status": "not_started", "hostname": HOSTNAME,
         "counts": {"requests": 0, "response_bytes": 0, "domain_response_bytes": 0,
                    "domain_pages": 0, "domain_rows": 0, "hostname_matches": 0,
-                   "domain_enabled_explicit": 0, "deployment_rows": 0,
+                   "domain_enabled_explicit": 0, "routing_rule_pages": 0,
+                   "routing_rule_rows": 0, "deployment_rows": 0,
                    "deployed_versions": 0, "version_details_verified": 0, "d1_metadata_verified": 0},
     }
     armed = False
