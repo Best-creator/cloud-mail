@@ -71,6 +71,11 @@ def request_json(url, *, token, body=None):
             "success=" + str(payload.get("success")),
             "error_codes=" + ",".join(str(code) for code in error_codes),
             "message_codes=" + ",".join(str(code) for code in message_codes),
+            "error_name=" + str(payload.get("error_name")),
+            "error_category=" + str(payload.get("error_category")),
+            "cloudflare_error=" + str(payload.get("cloudflare_error")),
+            "owner_action_required=" + str(payload.get("owner_action_required")),
+            "retryable=" + str(payload.get("retryable")),
         )
         raise RuntimeError(f"gateway:{error.code}:{payload.get('error')}") from None
 
