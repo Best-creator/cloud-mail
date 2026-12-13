@@ -1,0 +1,81 @@
+#!/usr/bin/env python3
+"""Read-only checks before adding the Cloud Mail gateway resource schema."""
+from __future__ import annotations
+
+import json
+import os
+import urllib.request
+
+
+API = (
+    "https://api.cloudflare.com/client/v4/accounts/"
+    + os.environ["CLOUDFLARE_ACCOUNT_ID"]
+    + "/d1/database/"
+    + os.environ["D1_DATABASE_ID"]
+    + "/query"
+)
+
+
+def query(sql):
+    request = urllib.request.Request(
+        API,
+        method="POST",
+        data=json.dumps({"sql": sql}).encode("utf-8"),
+        headers={
+            "Authorization": "Bearer " + os.environ["CLOUDFLARE_API_TOKEN"],
+            "Content-Type": "application/json",
+            "Accept": "application/json",
+        },
+    )
+    with urllib.request.urlopen(request, timeout=20) as response:
+        payload = json.loads(response.read().decode("utf-8"))
+    if payload.get("success") is not True:
+        raise RuntimeError("d1_query_failed")
+    first = payload.get("result", [{}])[0]
+    if first.get("success") is not True:
+        raise RuntimeError("d1_statement_failed")
+    return first.get("results", [])
+
+
+def main():
+    account_counts = query(
+        "SELECT COUNT(*) AS accounts, COUNT(DISTINCT lower(email)) AS unique_emails "
+        "FROM account"
+    )[0]
+    duplicate_groups = query(
+        "SELECT COUNT(*) AS count FROM ("
+        "SELECT lower(email) FROM account GROUP BY lower(email) HAVING COUNT(*) > 1)"
+    )[0]
+    columns = {row["name"] for row in query("PRAGMA table_info('account')")}
+    existing = {
+        row["name"]
+        for row in query(
+            "SELECT name FROM sqlite_master WHERE type = 'table' "
+            "AND name LIKE 'gateway_%' ORDER BY name"
+        )
+    }
+    required_columns = {
+        "account_id", "email", "user_id", "is_del", "status",
+        "name", "all_receive", "sort",
+    }
+    result = {
+        "status": "ready" if (
+            duplicate_groups["count"] == 0
+            and account_counts["accounts"] == account_counts["unique_emails"]
+            and required_columns <= columns
+            and not existing
+        ) else "blocked",
+        "account_count": account_counts["accounts"],
+        "unique_email_count": account_counts["unique_emails"],
+        "duplicate_email_group_count": duplicate_groups["count"],
+        "required_columns_present": required_columns <= columns,
+        "missing_required_columns": sorted(required_columns - columns),
+        "existing_gateway_tables": sorted(existing),
+        "values_returned": False,
+    }
+    print(json.dumps(result, ensure_ascii=True, sort_keys=True))
+    return 0 if result["status"] == "ready" else 2
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
