@@ -191,6 +191,23 @@ def main():
         )
         if account_id is not None:
             d1("DELETE FROM account WHERE account_id = ?", [account_id])
+        cleanup_counts = {
+            "allocation": d1(
+                "SELECT COUNT(*) AS count FROM gateway_mailbox_allocation WHERE natural_key = ?",
+                [natural_key],
+            )[0]["count"],
+            "operation": d1(
+                "SELECT COUNT(*) AS count FROM gateway_mailbox_operation WHERE allocation_id = ?",
+                [binding["allocation_id"]],
+            )[0]["count"],
+            "account": d1(
+                "SELECT COUNT(*) AS count FROM account WHERE account_id = ?",
+                [account_id],
+            )[0]["count"] if account_id is not None else 0,
+        }
+        if any(cleanup_counts.values()):
+            raise RuntimeError("probe_cleanup_incomplete")
+        print("cleanup_counts=0/0/0")
     return 0
 
 
