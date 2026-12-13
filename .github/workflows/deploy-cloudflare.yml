@@ -263,6 +263,15 @@ jobs:
             exit 1
           fi
 
+          WEBSITE_CONFIG=$(curl -fsSL "$WORKER_URL/api/setting/websiteConfig")
+          CONFIG_CODE=$(printf '%s' "$WEBSITE_CONFIG" | jq -r '.code // empty')
+          if [ "$CONFIG_CODE" != "200" ]; then
+            CONFIG_MESSAGE=$(printf '%s' "$WEBSITE_CONFIG" | jq -r '.message // "unknown"')
+            echo "❌ Website config failed: code=$CONFIG_CODE message=$CONFIG_MESSAGE"
+            exit 1
+          fi
+          echo "✅ Website config verified."
+
       - name: 🗑️ 删除运行记录 / Delete workflow runs
         uses: GitRML/delete-workflow-runs@main
         continue-on-error: true
