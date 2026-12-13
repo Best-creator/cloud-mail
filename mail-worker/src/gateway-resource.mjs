@@ -13,7 +13,7 @@ const CREATE = ['provider_id', 'operation_id', ...BINDING, 'mailbox_domain', 'ma
   'lease_mode', 'expires_at', 'natural_key', 'request_digest'];
 const TERMINATE = ['provider_id', 'operation_id', ...BINDING, 'mailbox_ref', 'action', 'request_digest'];
 const METADATA = [...BINDING, 'mailbox_ref', 'after', 'before', 'limit', 'cursor', 'sender_domains'];
-const VERIFICATION_CODE = [...BINDING, 'mailbox_ref', 'after'];
+const VERIFICATION_CODE = ['provider_id', ...BINDING, 'mailbox_ref', 'after'];
 
 class SafeError extends Error {
   constructor(code, status = 400) { super(code); this.code = code; this.status = status; }
