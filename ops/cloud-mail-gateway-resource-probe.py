@@ -35,6 +35,7 @@ def request_json(url, *, token, body=None):
     headers = {
         "Authorization": "Bearer " + token,
         "Accept": "application/json",
+        "User-Agent": "CodexCloudMailResourceProbe/1.0",
     }
     data = None
     if body is not None:
