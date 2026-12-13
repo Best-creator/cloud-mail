@@ -265,9 +265,8 @@ jobs:
           RAW_DB_PRESENT=$(printf '%s' "$RAW_BINDING_CHECK" | jq -r '.db.present // false')
           RAW_DB_PREPARE=$(printf '%s' "$RAW_BINDING_CHECK" | jq -r '.db.prepare // "undefined"')
           RAW_KV_PRESENT=$(printf '%s' "$RAW_BINDING_CHECK" | jq -r '.kv.present // false')
-          RAW_ASSETS_PRESENT=$(printf '%s' "$RAW_BINDING_CHECK" | jq -r '.assets.present // false')
           RAW_KEYS=$(printf '%s' "$RAW_BINDING_CHECK" | jq -c '.keys // []')
-          echo "Raw binding check: db=$RAW_DB_PRESENT prepare=$RAW_DB_PREPARE kv=$RAW_KV_PRESENT assets=$RAW_ASSETS_PRESENT keys=$RAW_KEYS"
+          echo "Raw binding check: db=$RAW_DB_PRESENT prepare=$RAW_DB_PREPARE kv=$RAW_KV_PRESENT keys=$RAW_KEYS"
           if [ "$DB_PRESENT" != "true" ] || [ "$DB_PREPARE" != "function" ] || [ "$KV_PRESENT" != "true" ] || \
              [ "$RAW_DB_PRESENT" != "true" ] || [ "$RAW_DB_PREPARE" != "function" ] || [ "$RAW_KV_PRESENT" != "true" ]; then
             echo "❌ Production bindings are incomplete."

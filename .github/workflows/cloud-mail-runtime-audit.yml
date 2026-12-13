@@ -27,13 +27,16 @@ jobs:
             "$BASE_URL/api/health/bindings?probe=$PROBE")
           WEBSITE=$(curl -fsSL --retry 2 "$BASE_URL/api/setting/websiteConfig?probe=$PROBE")
 
-          printf '%s' "$RAW" | jq -c '{buildMarker,keys,db,kv,assets}'
-          printf '%s' "$FRAMEWORK" | jq -c '{buildMarker,bridgeHit,keys,db,kv,assets}'
+          printf '%s' "$RAW" | jq -c '{buildMarker,keys,db,kv}'
+          printf '%s' "$FRAMEWORK" | jq -c '{buildMarker,bridgeHit,keys,db,kv}'
           printf '%s' "$WEBSITE" | jq -c '{code,message}'
 
           for attempt in $(seq 1 10); do
             sample=$(curl -fsSL --retry 1 -H "x-init-secret: $JWT_SECRET" \
               "$BASE_URL/api/health/raw-bindings?probe=$PROBE-$attempt")
             printf '%s' "$sample" | jq -c --arg attempt "$attempt" \
-              '{attempt:$attempt,buildMarker,keys,db:.db.present,kv:.kv.present,assets:.assets.present}'
+              '{attempt:$attempt,buildMarker,keys,db:.db.present,kv:.kv.present}'
           done
+
+          ROOT_CODE=$(curl -sS -L -o /dev/null -w '%{http_code}' "$BASE_URL/")
+          echo "Root HTTP status: $ROOT_CODE"
