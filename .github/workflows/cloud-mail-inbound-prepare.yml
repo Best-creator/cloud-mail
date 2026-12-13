@@ -46,10 +46,12 @@ jobs:
 
           mailbox="codex-inbound-${GITHUB_RUN_ID}@${CUSTOM_DOMAIN}"
           name="codex-inbound-${GITHUB_RUN_ID}"
-          d1_query \
-            "INSERT INTO account (email, name, status, user_id, all_receive, sort, is_del) VALUES (?, ?, 0, ?, 0, 0, 0)" \
-            "$(jq -nc --arg mailbox "$mailbox" --arg name "$name" --arg user_id "$admin_user_id" \
-              '[$mailbox,$name,($user_id|tonumber)]')" >/dev/null
+          insert_result=$(d1_query \
+            "INSERT OR IGNORE INTO account (email, status, user_id, is_del) VALUES (?, 0, ?, 0)" \
+            "$(jq -nc --arg mailbox "$mailbox" --arg user_id "$admin_user_id" \
+              '[$mailbox,($user_id|tonumber)]')")
+          printf '%s' "$insert_result" | jq -e \
+            '.success == true and .result[0].success == true' >/dev/null
 
           account_result=$(d1_query \
             "SELECT account_id FROM account WHERE email = ? AND is_del = 0 LIMIT 1" \
@@ -58,6 +60,12 @@ jobs:
             '.result[0].results[0].account_id // empty')
           if [ -z "$account_id" ]; then
             echo "Disposable mailbox was not created."
+            exit 1
+          fi
+          account_count=$(printf '%s' "$account_result" | jq -r \
+            '.result[0].results | length')
+          if [ "$account_count" != "1" ]; then
+            echo "Disposable mailbox verification was not unique."
             exit 1
           fi
 
