@@ -1,4 +1,4 @@
-import app, { bindRequestEnvironment } from './hono/webs';
+import app, { bindRequestEnvironment, releaseRequestEnvironment } from './hono/webs';
 import { email } from './email/email';
 import userService from './service/user-service';
 import verifyRecordService from './service/verify-record-service';
@@ -34,8 +34,12 @@ export default {
 		if (url.pathname.startsWith('/api/')) {
 			url.pathname = url.pathname.replace('/api', '')
 			req = new Request(url.toString(), req)
-			bindRequestEnvironment(req, env);
-			return app.fetch(req, env, ctx);
+			const bridge = bindRequestEnvironment(req, env);
+			try {
+				return await app.fetch(bridge.request, env, ctx);
+			} finally {
+				releaseRequestEnvironment(bridge.bridgeId);
+			}
 		}
 
 		 if (['/static/','/attachments/'].some(p => url.pathname.startsWith(p))) {

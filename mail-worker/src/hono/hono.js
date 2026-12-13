@@ -1,9 +1,10 @@
 import { Hono } from 'hono';
 const app = new Hono();
-const requestEnvironments = new WeakMap();
+const requestEnvironments = new Map();
 
 app.use('*', async (c, next) => {
-	const requestEnv = requestEnvironments.get(c.req.raw);
+	const bridgeId = c.req.header('x-sfo-env-bridge');
+	const requestEnv = bridgeId ? requestEnvironments.get(bridgeId) : undefined;
 	c.set('requestEnvBridgeHit', Boolean(requestEnv));
 	if (requestEnv) {
 		c.env = requestEnv;
@@ -40,7 +41,17 @@ app.onError((err, c) => {
 
 export default app;
 export function bindRequestEnvironment(request, env) {
-	requestEnvironments.set(request, env);
+	const bridgeId = crypto.randomUUID();
+	const headers = new Headers(request.headers);
+	headers.set('x-sfo-env-bridge', bridgeId);
+	requestEnvironments.set(bridgeId, env);
+	return {
+		request: new Request(request, { headers }),
+		bridgeId
+	};
+}
+export function releaseRequestEnvironment(bridgeId) {
+	requestEnvironments.delete(bridgeId);
 }
 
 
