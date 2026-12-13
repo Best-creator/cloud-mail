@@ -1,4 +1,7 @@
 /** Cloud Mail 独立服务接口候选。仅返回生命周期回执和受限邮件元数据。 */
+import emailUtils from './utils/email-utils.js';
+import { extractVerificationCode } from './gateway-verification-code.mjs';
+
 export const PREFIX = '/api/gateway-resource/v1';
 const PROVIDER = 'provider:cloud-mail';
 const MAX_BODY = 8192;
@@ -10,6 +13,7 @@ const CREATE = ['provider_id', 'operation_id', ...BINDING, 'mailbox_domain', 'ma
   'lease_mode', 'expires_at', 'natural_key', 'request_digest'];
 const TERMINATE = ['provider_id', 'operation_id', ...BINDING, 'mailbox_ref', 'action', 'request_digest'];
 const METADATA = [...BINDING, 'mailbox_ref', 'after', 'before', 'limit', 'cursor', 'sender_domains'];
+const VERIFICATION_CODE = [...BINDING, 'mailbox_ref', 'after'];
 
 class SafeError extends Error {
   constructor(code, status = 400) { super(code); this.code = code; this.status = status; }
@@ -329,6 +333,58 @@ async function metadata(env, request) {
   return { ok: true, messages, next_cursor: rows.length > request.limit ? String(rows[request.limit - 1].email_id) : null };
 }
 
+async function verificationCode(env, request) {
+  exact(request, VERIFICATION_CODE); binding(request);
+  requireValue(validRef(request.mailbox_ref) && positive(request.after)
+    && request.after <= now() && now() - request.after <= 3600);
+  const row = await allocation(env, request.mailbox_ref);
+  requireValue(row, 'resource_not_found', 404);
+  requireValue(matchBinding(row, request), 'allocation_binding_mismatch', 403);
+  requireValue(effective(row, env) === 'active', 'allocation_inactive', 409);
+  const result = await statement(env, `SELECT e.email_id, e.send_email,
+      unixepoch(e.create_time) AS received_at, substr(COALESCE(e.subject, ''), 1, 1000) AS subject,
+      substr(COALESCE(e.text, ''), 1, 32768) AS text,
+      substr(COALESCE(e.content, ''), 1, 32768) AS content
+    FROM email e WHERE e.account_id = ? AND e.user_id = ? AND e.to_email = ? COLLATE NOCASE
+      AND e.type = 0 AND e.status IN (0, 7) AND e.is_del = 0
+      AND unixepoch(e.create_time) >= ?
+      AND EXISTS (SELECT 1 FROM gateway_mailbox_allocation g
+        JOIN account a ON a.account_id = g.account_id JOIN user u ON u.user_id = g.owner_id
+        JOIN role r ON r.role_id = u.type WHERE g.allocation_id = ? AND g.state = 'active'
+          AND (g.expires_at IS NULL OR g.expires_at > unixepoch()) AND a.is_del = 0
+          AND a.email = g.email COLLATE NOCASE AND a.user_id = g.owner_id
+          AND u.is_del = 0 AND u.status = 0)
+    ORDER BY e.email_id DESC LIMIT 10`,
+  row.account_id, row.owner_id, row.email, request.after, row.allocation_id).all();
+  const rows = result.results;
+  requireValue(Array.isArray(rows), 'upstream_unavailable', 503);
+  for (const item of rows) {
+    requireValue(positive(item.email_id) && positive(item.received_at)
+      && typeof item.send_email === 'string' && item.send_email.length > 0
+      && item.send_email.length <= 320 && !/[\x00-\x1f\x7f]/.test(item.send_email)
+      && typeof item.subject === 'string' && item.subject.length <= 1000
+      && typeof item.text === 'string' && item.text.length <= 32768
+      && typeof item.content === 'string' && item.content.length <= 32768,
+    'upstream_unavailable', 503);
+    const code = extractVerificationCode(
+      item.subject,
+      item.text,
+      emailUtils.htmlToText(item.content),
+    );
+    if (!code) continue;
+    return {
+      ok: true,
+      verification_code: {
+        code,
+        message_id: 'message:' + item.email_id,
+        sender: item.send_email,
+        received_at: item.received_at,
+      },
+    };
+  }
+  return { ok: true, verification_code: null };
+}
+
 export async function gatewayReceiveDecision(env, to, from) {
   try {
     requireValue(typeof to === 'string' && to.length <= 320);
@@ -352,6 +408,7 @@ export async function handleGatewayResource(req, env) {
     requireValue(!url.search && !url.hash && url.pathname.startsWith(PREFIX + '/'), 'unsupported_action', 404);
     const action = url.pathname.slice(PREFIX.length);
     requireValue(['/mailboxes', '/operations/lookup', '/mailboxes/inspect', '/mailboxes/metadata',
+      '/mailboxes/verification-code',
       '/mailboxes/terminate'].includes(action), 'unsupported_action', 404);
     requireValue(env.db?.prepare && env.db?.batch, 'not_configured', 503);
     const schema = await statement(env, 'SELECT version FROM gateway_resource_schema').first();
@@ -360,6 +417,7 @@ export async function handleGatewayResource(req, env) {
     if (action === '/mailboxes') return response(await createMailbox(env, row));
     if (action === '/mailboxes/terminate') return response(await terminateMailbox(env, row));
     if (action === '/mailboxes/metadata') return response(await metadata(env, row));
+    if (action === '/mailboxes/verification-code') return response(await verificationCode(env, row));
     if (action === '/operations/lookup') {
       exact(row, ['provider_id', 'operation_id', 'request_digest']); operation(row);
       return response(await lookup(env, row) ?? receipt(row, null));

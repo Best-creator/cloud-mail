@@ -67,6 +67,13 @@ jobs:
         run: pnpm install --frozen-lockfile
         working-directory: ./mail-worker
 
+      - name: 🧪 验证码解析回归 / Verification parser regression
+        working-directory: ./mail-worker
+        run: |
+          node --check src/gateway-resource.mjs
+          node --check src/gateway-verification-code.mjs
+          node --test test/gateway-verification-code.test.mjs
+
       - name: 📡 禁用 Wrangler 遥测 / Disable wrangler telemetry
         working-directory: ./mail-worker
         run: pnpm wrangler telemetry disable
