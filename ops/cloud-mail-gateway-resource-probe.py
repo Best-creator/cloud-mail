@@ -51,6 +51,15 @@ def request_json(url, *, token, body=None):
         except Exception:
             payload = {"ok": False, "error": "http_error"}
         content_type = (error.headers.get("Content-Type") or "").split(";", 1)[0]
+        top_keys = sorted(payload.keys()) if isinstance(payload, dict) else []
+        error_codes = [
+            item.get("code") for item in payload.get("errors", [])
+            if isinstance(item, dict)
+        ] if isinstance(payload, dict) and isinstance(payload.get("errors"), list) else []
+        message_codes = [
+            item.get("code") for item in payload.get("messages", [])
+            if isinstance(item, dict)
+        ] if isinstance(payload, dict) and isinstance(payload.get("messages"), list) else []
         print(
             "gateway_http_error",
             error.code,
@@ -58,6 +67,10 @@ def request_json(url, *, token, body=None):
             "cf_mitigated=" + (error.headers.get("cf-mitigated") or "none"),
             "body_bytes=" + str(len(raw)),
             "json_error=" + str(payload.get("error")),
+            "keys=" + ",".join(top_keys),
+            "success=" + str(payload.get("success")),
+            "error_codes=" + ",".join(str(code) for code in error_codes),
+            "message_codes=" + ",".join(str(code) for code in message_codes),
         )
         raise RuntimeError(f"gateway:{error.code}:{payload.get('error')}") from None
 
