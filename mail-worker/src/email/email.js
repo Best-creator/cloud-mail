@@ -14,6 +14,9 @@ import telegramService from '../service/telegram-service';
 export async function email(message, env, ctx) {
 
 	try {
+		if (!env.db) {
+			throw new Error('Required D1 binding "db" is missing');
+		}
 
 		const {
 			receive,

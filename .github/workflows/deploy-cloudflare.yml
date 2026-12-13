@@ -93,7 +93,8 @@ jobs:
           fi
           
           if [ -z "$CUSTOM_DOMAIN" ]; then
-            echo "::warning:: CUSTOM_DOMAIN variable is not set."
+            echo "❌ CUSTOM_DOMAIN variable cannot be empty."
+            exit 1
           fi
           
           CONFIG_FILE="wrangler-action.toml"
@@ -110,10 +111,6 @@ jobs:
             sed -i '/^linuxdo_client_id = /,/^linuxdo_switch = /d' "$CONFIG_FILE"
           fi
           
-          if [ -z "$CUSTOM_DOMAIN" ]; then
-            sed -i '/\[\[routes\]\]/,/^$/d' "$CONFIG_FILE"
-          fi
-
           sed -i "s|\${NAME}|${NAME}|g" "$CONFIG_FILE"
           sed -i "s|\${CUSTOM_DOMAIN}|${CUSTOM_DOMAIN}|g" "$CONFIG_FILE"
           sed -i "s|\"\${DOMAIN}\"|${DOMAIN}|g" "$CONFIG_FILE"
@@ -125,7 +122,7 @@ jobs:
           sed -i "s|\${LINUXDO_CLIENT_SECRET}|${LINUXDO_CLIENT_SECRET}|g" "$CONFIG_FILE"
           sed -i "s|\${LINUXDO_CALLBACK_URL}|${LINUXDO_CALLBACK_URL}|g" "$CONFIG_FILE"
           sed -i "s|\${LINUXDO_SWITCH}|${LINUXDO_SWITCH}|g" "$CONFIG_FILE"
-          
+
           echo "✅ Environment setup completed."
 
       - name: ⚡ 设置KV数据库 / Set up KV database
@@ -208,6 +205,13 @@ jobs:
         id: deploy
         working-directory: ./mail-worker
         run: |
+          CONFIG_FILE="wrangler-action.toml"
+          if grep -Fq '${D1_DATABASE_ID}' "$CONFIG_FILE" || \
+             ! grep -Eq '^database_id = "[a-f0-9-]{36}"$' "$CONFIG_FILE"; then
+            echo "❌ D1 database binding was not generated."
+            exit 1
+          fi
+
           echo "🚀 Starting deployment..."
           pnpm wrangler deploy -c wrangler-action.toml 2>&1 \
             | tee deploy.log \
