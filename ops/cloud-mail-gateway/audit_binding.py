@@ -1,0 +1,336 @@
+#!/usr/bin/env python3
+"""仅在 Actions 内只读核验 Cloud Mail 当前绑定，输出固定白名单证据。"""
+from __future__ import annotations
+
+import datetime as dt
+import hashlib
+import http.client
+import json
+import math
+import os
+import re
+import signal
+import socket
+import ssl
+import sys
+import time
+
+
+API_HOST = "api.cloudflare.com"
+HOSTNAME = "jiejiegao.indevs.in"
+DEFAULT_SCRIPT_NAME = "cloud-mail"
+SOCKET_SECONDS = 8
+TOTAL_SECONDS = 45
+MAX_RESPONSE_BYTES = 512 * 1024
+MAX_DOMAIN_BYTES = 256 * 1024
+MAX_DOMAIN_PAGES = 4
+MAX_PAGE_ROWS = 100
+PREFIX = "CLOUD_MAIL_BINDING_AUDIT_JSON="
+ACCOUNT_PATTERN = re.compile(r"[a-fA-F0-9]{32}\Z")
+UUID_PATTERN = re.compile(r"[a-fA-F0-9]{8}-[a-fA-F0-9]{4}-[a-fA-F0-9]{4}-[a-fA-F0-9]{4}-[a-fA-F0-9]{12}\Z")
+SERVICE_PATTERN = re.compile(r"[a-z0-9_][a-z0-9_-]{0,62}\Z")
+PATH_PATTERN = re.compile(
+    r"/client/v4/accounts/[a-fA-F0-9]{32}/(?:"
+    r"workers/domains\?page=[1-4]&per_page=100|"
+    r"workers/scripts/[a-z0-9_][a-z0-9_-]{0,62}/deployments|"
+    r"workers/scripts/[a-z0-9_][a-z0-9_-]{0,62}/versions/"
+    r"[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}|"
+    r"d1/database/[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12})\Z"
+)
+
+
+class AuditFailure(Exception):
+    """只携带内部固定码及数字状态；不携带上游文本或请求头。"""
+
+    def __init__(self, code, *, http_status=0, error_codes=()):
+        self.code = code
+        self.http_status = http_status if type(http_status) is int and 100 <= http_status <= 599 else 0
+        self.error_codes = [value for value in error_codes
+                            if type(value) is int and 0 <= value <= 2147483647][:8]
+
+
+def require(condition, code):
+    if not condition:
+        raise AuditFailure(code)
+
+
+def digest(value):
+    return hashlib.sha256(value.encode("utf-8")).hexdigest()
+
+
+def uuid(value, code):
+    require(isinstance(value, str) and UUID_PATTERN.fullmatch(value), code)
+    return value.lower()
+
+
+def unique_object(pairs):
+    result = {}
+    for key, value in pairs:
+        if key in result:
+            raise ValueError("duplicate_json_key")
+        result[key] = value
+    return result
+
+
+def reject_constant(_value):
+    raise ValueError("nonfinite_json_constant")
+
+
+class ReadOnlyClient:
+    def __init__(self, account, token, counts):
+        require(isinstance(account, str) and ACCOUNT_PATTERN.fullmatch(account), "account_id_invalid")
+        require(isinstance(token, str) and re.fullmatch(r"[A-Za-z0-9._~+/=-]{1,4096}", token),
+                "api_token_invalid")
+        self.account = account
+        self._token = token
+        self.counts = counts
+        self.deadline = time.monotonic() + TOTAL_SECONDS
+        self.context = ssl.create_default_context()
+
+    def remaining(self):
+        remaining = self.deadline - time.monotonic()
+        require(remaining > 0, "deadline_exceeded")
+        return min(SOCKET_SECONDS, remaining)
+
+    def get(self, suffix, *, domains=False):
+        path = "/client/v4/accounts/" + self.account + suffix
+        require(PATH_PATTERN.fullmatch(path), "request_path_rejected")
+        require(self.counts["requests"] < 8, "request_count_exceeded")
+        available = MAX_RESPONSE_BYTES - self.counts["response_bytes"]
+        if domains:
+            available = min(available, MAX_DOMAIN_BYTES - self.counts["domain_response_bytes"])
+        require(available > 0, "response_budget_exceeded")
+        connection = http.client.HTTPSConnection(API_HOST, port=443,
+                                                timeout=self.remaining(), context=self.context)
+        self.counts["requests"] += 1
+        try:
+            # 直接 HTTPSConnection，不读取代理配置，不接受任何重定向或替代主机。
+            connection.connect()
+            connection.sock.settimeout(self.remaining())
+            connection.request("GET", path, headers={"Authorization": "Bearer " + self._token,
+                                                     "Accept": "application/json",
+                                                     "Accept-Encoding": "identity"})
+            connection.sock.settimeout(self.remaining())
+            response = connection.getresponse()
+            status = response.status
+            require(response.getheader("Content-Encoding", "identity").lower() == "identity",
+                    "response_encoding_rejected")
+            length = response.getheader("Content-Length")
+            if length is not None:
+                require(length.isascii() and length.isdecimal() and len(length) <= 10,
+                        "response_length_invalid")
+                require(int(length) <= available, "response_budget_exceeded")
+            payload = bytearray()
+            while True:
+                if connection.sock is not None:
+                    connection.sock.settimeout(self.remaining())
+                else:
+                    self.remaining()
+                chunk = response.read(min(16384, available - len(payload) + 1))
+                if not chunk:
+                    break
+                payload.extend(chunk)
+                require(len(payload) <= available, "response_budget_exceeded")
+            self.counts["response_bytes"] += len(payload)
+            if domains:
+                self.counts["domain_response_bytes"] += len(payload)
+            self.remaining()
+            try:
+                parsed = json.loads(payload.decode("utf-8"), object_pairs_hook=unique_object,
+                                    parse_constant=reject_constant)
+            except (ValueError, UnicodeError, RecursionError):
+                raise AuditFailure("api_json_invalid", http_status=status) from None
+            require(isinstance(parsed, dict), "api_envelope_invalid")
+            errors = parsed.get("errors", [])
+            codes = [entry.get("code") for entry in errors if isinstance(entry, dict)] if isinstance(errors, list) else []
+            if status != 200 or parsed.get("success") is not True:
+                raise AuditFailure("api_read_failed", http_status=status, error_codes=codes)
+            return parsed
+        except AuditFailure:
+            raise
+        except (OSError, ssl.SSLError, http.client.HTTPException, socket.timeout):
+            raise AuditFailure("https_read_unavailable") from None
+        finally:
+            connection.close()
+
+
+def collect_domain(client, counts):
+    matches = []
+    total_expected = None
+    complete = False
+    for page in range(1, MAX_DOMAIN_PAGES + 1):
+        envelope = client.get("/workers/domains?page=" + str(page) + "&per_page=100", domains=True)
+        counts["domain_pages"] += 1
+        rows = envelope.get("result")
+        require(isinstance(rows, list) and len(rows) <= MAX_PAGE_ROWS, "domain_list_invalid")
+        counts["domain_rows"] += len(rows)
+        for entry in rows:
+            require(isinstance(entry, dict), "domain_row_invalid")
+            if entry.get("hostname") == HOSTNAME:
+                matches.append(entry)
+        metadata = envelope.get("result_info", {})
+        require(isinstance(metadata, dict), "domain_pagination_invalid")
+        require(set(metadata) <= {"page", "per_page", "count", "total_count", "total_pages"},
+                "domain_pagination_unsupported")
+        if "page" in metadata:
+            require(type(metadata["page"]) is int and metadata["page"] == page,
+                    "domain_pagination_invalid")
+        if "total_count" in metadata:
+            value = metadata["total_count"]
+            require(type(value) is int and 0 <= value <= MAX_DOMAIN_PAGES * MAX_PAGE_ROWS,
+                    "domain_pagination_budget_exceeded")
+            require(total_expected is None or total_expected == value, "domain_pagination_changed")
+            total_expected = value
+            require(counts["domain_rows"] <= value, "domain_pagination_invalid")
+            if counts["domain_rows"] == value:
+                complete = True
+        elif not any(key in metadata for key in ("page", "per_page", "total_pages")):
+            # 官方 SinglePage 无分页元数据；只接受首批完整列表，不忽略未知游标。
+            require(page == 1 and total_expected is None, "domain_pagination_changed")
+            complete = True
+        elif not rows:
+            complete = True
+        if complete:
+            break
+    require(complete, "domain_pagination_incomplete")
+    counts["hostname_matches"] = len(matches)
+    require(len(matches) == 1, "domain_match_not_unique")
+    selected = matches[0]
+    # 经典 Domain 响应没有 enabled 字段；存在时必须明确启用，环境必须为 production。
+    if "enabled" in selected:
+        require(selected["enabled"] is True, "domain_disabled")
+        counts["domain_enabled_explicit"] = 1
+    require(selected.get("environment") == "production", "domain_environment_unsupported")
+    service = selected.get("service")
+    require(isinstance(service, str) and SERVICE_PATTERN.fullmatch(service), "domain_service_invalid")
+    return service
+
+
+def deployment_versions(client, service, counts):
+    result = client.get("/workers/scripts/" + service + "/deployments").get("result")
+    rows = result.get("deployments") if isinstance(result, dict) else result
+    require(isinstance(rows, list) and 0 < len(rows) <= 100, "deployment_list_invalid")
+    counts["deployment_rows"] = len(rows)
+    dated = []
+    for entry in rows:
+        require(isinstance(entry, dict), "deployment_row_invalid")
+        created = entry.get("created_on")
+        require(isinstance(created, str) and 1 <= len(created) <= 64, "deployment_time_invalid")
+        try:
+            timestamp = dt.datetime.fromisoformat(created.replace("Z", "+00:00"))
+        except ValueError:
+            raise AuditFailure("deployment_time_invalid") from None
+        require(timestamp.tzinfo is not None, "deployment_time_invalid")
+        dated.append((timestamp, entry))
+    latest_time = max(timestamp for timestamp, _entry in dated)
+    # 官方约定第一条为当前承载流量的部署；时间矛盾时失败，不自行替换成历史条目。
+    require(dated[0][0] == latest_time, "latest_deployment_order_inconsistent")
+    require(sum(timestamp == latest_time for timestamp, _entry in dated) == 1,
+            "latest_deployment_not_unique")
+    versions = rows[0].get("versions")
+    require(isinstance(versions, list) and 1 <= len(versions) <= 100, "deployment_version_count_unsupported")
+    selected = []
+    seen = set()
+    percentage_sum = 0.0
+    for entry in versions:
+        require(isinstance(entry, dict), "deployment_version_invalid")
+        version_id = uuid(entry.get("version_id"), "deployment_version_id_invalid")
+        percentage = entry.get("percentage")
+        require(type(percentage) in (int, float) and math.isfinite(percentage)
+                and 0 <= percentage <= 100, "deployment_percentage_invalid")
+        require(version_id not in seen, "deployment_version_duplicate")
+        seen.add(version_id)
+        if percentage > 0:
+            selected.append(version_id)
+        percentage_sum += percentage
+    require(1 <= len(selected) <= 2, "deployment_version_count_unsupported")
+    require(abs(percentage_sum - 100.0) < 0.000001, "deployment_percentage_invalid")
+    counts["deployed_versions"] = len(selected)
+    return selected
+
+
+def audit(client, report):
+    counts = report["counts"]
+    service = collect_domain(client, counts)
+    report["service_sha256"] = digest(service)
+    report["script_matches_default_name"] = service == DEFAULT_SCRIPT_NAME
+    versions = deployment_versions(client, service, counts)
+    database_ids = []
+    etag_hashes = []
+    for version_id in versions:
+        detail = client.get("/workers/scripts/" + service + "/versions/" + version_id).get("result")
+        require(isinstance(detail, dict), "version_detail_invalid")
+        require(uuid(detail.get("id"), "version_detail_id_invalid") == version_id, "version_detail_id_mismatch")
+        resources = detail.get("resources")
+        require(isinstance(resources, dict), "version_resources_invalid")
+        bindings = resources.get("bindings")
+        require(isinstance(bindings, list) and len(bindings) <= 100, "version_bindings_invalid")
+        matches = [entry for entry in bindings if isinstance(entry, dict)
+                   and entry.get("type") == "d1" and entry.get("name") == "db"]
+        require(len(matches) == 1, "version_db_binding_not_unique")
+        database_ids.append(uuid(matches[0].get("id"), "version_db_id_invalid"))
+        script = resources.get("script", {})
+        require(isinstance(script, dict), "version_script_metadata_invalid")
+        if "etag" in script:
+            etag = script["etag"]
+            require(isinstance(etag, str) and 0 < len(etag) <= 1024, "version_etag_invalid")
+            etag_hashes.append(digest(etag))
+        counts["version_details_verified"] += 1
+    require(len(set(database_ids)) == 1, "deployed_versions_db_binding_differs")
+    database_id = database_ids[0]
+    metadata = client.get("/d1/database/" + database_id).get("result")
+    require(isinstance(metadata, dict), "d1_metadata_invalid")
+    require(uuid(metadata.get("uuid"), "d1_metadata_id_invalid") == database_id, "d1_metadata_id_mismatch")
+    counts["d1_metadata_verified"] = 1
+    report["version_id_sha256"] = [digest(version_id) for version_id in versions]
+    report["script_etag_sha256"] = etag_hashes
+    report["d1_id_sha256"] = digest(database_id)
+    report["status"] = "current_domain_worker_versions_d1_binding_verified"
+
+
+def deadline_alarm(_signum, _frame):
+    raise AuditFailure("deadline_exceeded")
+
+
+def main():
+    report = {
+        "observed_at": dt.datetime.now(dt.timezone.utc).isoformat(),
+        "status": "not_started", "hostname": HOSTNAME,
+        "counts": {"requests": 0, "response_bytes": 0, "domain_response_bytes": 0,
+                   "domain_pages": 0, "domain_rows": 0, "hostname_matches": 0,
+                   "domain_enabled_explicit": 0, "deployment_rows": 0,
+                   "deployed_versions": 0, "version_details_verified": 0, "d1_metadata_verified": 0},
+    }
+    armed = False
+    previous_handler = None
+    exit_code = 2
+    try:
+        # 本机离线验证不触碰真实凭据；生产身份仅允许在手动 Actions 环境读取。
+        require(os.environ.get("GITHUB_ACTIONS") == "true", "actions_context_required")
+        if hasattr(signal, "setitimer"):
+            previous_handler = signal.signal(signal.SIGALRM, deadline_alarm)
+            signal.setitimer(signal.ITIMER_REAL, TOTAL_SECONDS)
+            armed = True
+        account = os.environ.get("CF_ACCOUNT_ID") or os.environ.get("CLOUDFLARE_ACCOUNT_ID")
+        token = os.environ.get("CLOUDFLARE_API_TOKEN")
+        client = ReadOnlyClient(account, token, report["counts"])
+        audit(client, report)
+        exit_code = 0
+    except AuditFailure as failure:
+        report["status"] = failure.code
+        if failure.http_status:
+            report["http_status"] = failure.http_status
+        if failure.error_codes:
+            report["cloudflare_error_codes"] = failure.error_codes
+    except Exception:
+        report["status"] = "audit_unavailable"
+    finally:
+        if armed:
+            signal.setitimer(signal.ITIMER_REAL, 0)
+            signal.signal(signal.SIGALRM, previous_handler)
+    print(PREFIX + json.dumps(report, ensure_ascii=True, sort_keys=True, separators=(",", ":")))
+    return exit_code
+
+
+if __name__ == "__main__":
+    sys.exit(main())
