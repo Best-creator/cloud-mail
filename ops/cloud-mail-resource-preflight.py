@@ -38,6 +38,7 @@ def query(sql):
 
 
 def main():
+    expect_applied = os.environ.get("EXPECT_APPLIED") == "1"
     account_counts = query(
         "SELECT COUNT(*) AS accounts, COUNT(DISTINCT lower(email)) AS unique_emails "
         "FROM account"
@@ -54,6 +55,37 @@ def main():
             "AND name LIKE 'gateway_%' ORDER BY name"
         )
     }
+    if expect_applied:
+        schema_version = query(
+            "SELECT version FROM gateway_resource_schema LIMIT 1"
+        )
+        index = query(
+            "SELECT name FROM pragma_index_list('account') "
+            "WHERE name = 'idx_account_email_nocase' AND \"unique\" = 1"
+        )
+        expected_tables = {
+            "gateway_resource_schema",
+            "gateway_mailbox_allocation",
+            "gateway_mailbox_operation",
+        }
+        status = (
+            duplicate_groups["count"] == 0
+            and account_counts["accounts"] == account_counts["unique_emails"]
+            and required_columns <= columns
+            and existing == expected_tables
+            and schema_version == [{"version": 1}]
+            and index == [{"name": "idx_account_email_nocase"}]
+        )
+        print(json.dumps({
+            "status": "verified" if status else "blocked",
+            "account_count": account_counts["accounts"],
+            "duplicate_email_group_count": duplicate_groups["count"],
+            "schema_version_verified": schema_version == [{"version": 1}],
+            "unique_email_index_verified": index == [{"name": "idx_account_email_nocase"}],
+            "gateway_tables_verified": existing == expected_tables,
+            "values_returned": False,
+        }, ensure_ascii=True, sort_keys=True))
+        return 0 if status else 2
     required_columns = {
         "account_id", "email", "user_id", "is_del", "status",
         "name", "all_receive", "sort",
