@@ -36,6 +36,7 @@ jobs:
       LINUXDO_CLIENT_SECRET: ${{ secrets.LINUXDO_CLIENT_SECRET || vars.LINUXDO_CLIENT_SECRET }}
       LINUXDO_CALLBACK_URL: ${{ secrets.LINUXDO_CALLBACK_URL || vars.LINUXDO_CALLBACK_URL }}
       LINUXDO_SWITCH: ${{ secrets.LINUXDO_SWITCH || vars.LINUXDO_SWITCH }}
+      EMAIL_ROUTING_ENABLED: ${{ secrets.EMAIL_ROUTING_ENABLED || vars.EMAIL_ROUTING_ENABLED }}
 
     outputs:
       worker_url: ${{ steps.deploy.outputs.worker_url }}
@@ -104,6 +105,10 @@ jobs:
           fi
           
           CONFIG_FILE="wrangler-action.toml"
+
+          if [ "$EMAIL_ROUTING_ENABLED" = "true" ]; then
+            sed -i "/^compatibility_date/a addresses = [\"*@${CUSTOM_DOMAIN}\"]" "$CONFIG_FILE"
+          fi
           
           if [ -z "$R2_BUCKET_NAME" ]; then
             sed -i '/\[\[r2_buckets\]\]/,/^$/d' "$CONFIG_FILE"
