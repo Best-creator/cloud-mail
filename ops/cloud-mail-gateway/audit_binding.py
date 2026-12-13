@@ -439,6 +439,11 @@ def script_handlers(detail, resources):
 
 
 def latest_worker_version(client, service, counts):
+    requested = os.environ.get("CLOUD_MAIL_VERSION_ID", "").strip()
+    if requested:
+        counts["version_rows"] = 0
+        counts["deployed_versions"] = 1
+        return [uuid(requested, "requested_version_id_invalid")]
     result = client.get(
         "/workers/scripts/" + service + "/versions?page=1&per_page=20"
     ).get("result")

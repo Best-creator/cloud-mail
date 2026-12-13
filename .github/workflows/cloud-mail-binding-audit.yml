@@ -2,6 +2,11 @@ name: Cloud Mail Binding Audit
 
 on:
   workflow_dispatch:
+    inputs:
+      version_id:
+        description: Optional Worker version ID to inspect
+        required: false
+        type: string
 
 permissions:
   contents: read
@@ -24,6 +29,7 @@ jobs:
         env:
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUD_MAIL_VERSION_ID: ${{ inputs.version_id }}
         run: |
           set +e
           audit_output="$(python3 -B ops/cloud-mail-gateway/audit_binding.py)"
