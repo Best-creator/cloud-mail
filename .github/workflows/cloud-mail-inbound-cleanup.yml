@@ -7,6 +7,10 @@ on:
         description: Disposable codex-inbound mailbox to remove
         required: true
         type: string
+      message_id:
+        description: Optional Message-ID to verify before cleanup
+        required: false
+        type: string
 
 permissions:
   contents: read
@@ -23,6 +27,7 @@ jobs:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           D1_DATABASE_ID: ${{ secrets.D1_DATABASE_ID }}
           MAILBOX: ${{ inputs.mailbox }}
+          MESSAGE_ID: ${{ inputs.message_id }}
         run: |
           set -euo pipefail
           if [[ ! "$MAILBOX" =~ ^codex-inbound-[0-9]+@[A-Za-z0-9.-]+$ ]]; then
@@ -43,6 +48,22 @@ jobs:
           }
 
           params=$(jq -nc --arg mailbox "$MAILBOX" '[$mailbox]')
+          account_result=$(d1_query \
+            "SELECT COUNT(*) AS count FROM account WHERE email = ? AND is_del = 0" \
+            "$params")
+          account_count=$(printf '%s' "$account_result" | jq -r \
+            '.result[0].results[0].count // 0')
+          echo "Probe account rows before cleanup: $account_count"
+
+          if [ -n "$MESSAGE_ID" ]; then
+            email_result=$(d1_query \
+              "SELECT COUNT(*) AS count FROM email WHERE message_id = ? AND account_id IN (SELECT account_id FROM account WHERE email = ?)" \
+              "$(jq -nc --arg message_id "$MESSAGE_ID" --arg mailbox "$MAILBOX" '[$message_id,$mailbox]')")
+            email_count=$(printf '%s' "$email_result" | jq -r \
+              '.result[0].results[0].count // 0')
+            echo "Probe email rows before cleanup: $email_count"
+          fi
+
           d1_query \
             "DELETE FROM email WHERE account_id IN (SELECT account_id FROM account WHERE email = ?)" \
             "$params" >/dev/null
