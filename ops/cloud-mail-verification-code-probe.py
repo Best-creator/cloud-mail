@@ -6,6 +6,7 @@ import hashlib
 import json
 import os
 import smtplib
+import socket
 import time
 import urllib.error
 import urllib.request
@@ -88,8 +89,13 @@ def send_code(address, message_id):
         f"Your verification code is {CODE}. This synthetic message verifies "
         "the gateway extraction boundary."
     )
-    with smtplib.SMTP("route1.mx.cloudflare.net", 25, timeout=20) as smtp:
-        smtp.ehlo()
+    addresses = socket.getaddrinfo(
+        "route1.mx.cloudflare.net", 25, socket.AF_INET, socket.SOCK_STREAM
+    )
+    if not addresses:
+        raise RuntimeError("smtp_ipv4_unavailable")
+    with smtplib.SMTP(addresses[0][4][0], 25, timeout=20) as smtp:
+        smtp.ehlo("codex-verification.invalid")
         refused = smtp.send_message(
             message,
             from_addr="codex-verification@example.invalid",
