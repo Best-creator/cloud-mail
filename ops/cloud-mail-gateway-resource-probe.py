@@ -45,10 +45,20 @@ def request_json(url, *, token, body=None):
         with urllib.request.urlopen(request, timeout=20) as response:
             return json.loads(response.read().decode("utf-8"))
     except urllib.error.HTTPError as error:
+        raw = error.read(4096)
         try:
-            payload = json.loads(error.read().decode("utf-8"))
+            payload = json.loads(raw.decode("utf-8"))
         except Exception:
             payload = {"ok": False, "error": "http_error"}
+        content_type = (error.headers.get("Content-Type") or "").split(";", 1)[0]
+        print(
+            "gateway_http_error",
+            error.code,
+            "content_type=" + (content_type or "missing"),
+            "cf_mitigated=" + (error.headers.get("cf-mitigated") or "none"),
+            "body_bytes=" + str(len(raw)),
+            "json_error=" + str(payload.get("error")),
+        )
         raise RuntimeError(f"gateway:{error.code}:{payload.get('error')}") from None
 
 
