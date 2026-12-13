@@ -7,6 +7,12 @@ on:
       - "mail-worker/**"
       - "mail-vue/**"
   workflow_dispatch:
+    inputs:
+      reset_worker:
+        description: Delete and recreate the Worker script
+        required: false
+        type: boolean
+        default: false
 
 jobs:
   Deploy-cloud-mail:
@@ -200,6 +206,14 @@ jobs:
           
           sed -i "s|\${D1_DATABASE_ID}|$D1_ID|g" "$CONFIG_FILE"
           echo "✅ Setup completed."
+
+      - name: 🧹 重建 Worker / Reset Worker
+        if: github.event_name == 'workflow_dispatch' && inputs.reset_worker
+        working-directory: ./mail-worker
+        env:
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+        run: pnpm wrangler delete "$NAME" --force
 
       - name: 🚀 开始部署 / Start deployment
         id: deploy
