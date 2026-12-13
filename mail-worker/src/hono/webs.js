@@ -1,4 +1,4 @@
-import app from './hono';
+import app, { bindRequestEnvironment } from './hono';
 import '../security/security'
 
 import '../api/email-api';
@@ -20,4 +20,5 @@ import '../api/reg-key-api'
 import '../api/public-api'
 import '../api/telegram-api'
 import '../api/oauth-api'
+export { bindRequestEnvironment };
 export default app;

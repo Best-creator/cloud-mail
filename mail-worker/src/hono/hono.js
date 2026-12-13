@@ -1,5 +1,14 @@
 import { Hono } from 'hono';
 const app = new Hono();
+const requestEnvironments = new WeakMap();
+
+app.use('*', async (c, next) => {
+	const requestEnv = requestEnvironments.get(c.req.raw);
+	if (requestEnv) {
+		c.env = requestEnv;
+	}
+	await next();
+});
 
 import result from '../model/result';
 import { cors } from 'hono/cors';
@@ -29,5 +38,8 @@ app.onError((err, c) => {
 });
 
 export default app;
+export function bindRequestEnvironment(request, env) {
+	requestEnvironments.set(request, env);
+}
 
 
