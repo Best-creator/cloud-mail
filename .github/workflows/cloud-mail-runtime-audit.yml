@@ -28,7 +28,8 @@ jobs:
           WEBSITE=$(curl -fsSL --retry 2 "$BASE_URL/api/setting/websiteConfig?probe=$PROBE")
 
           printf '%s' "$RAW" | jq -c '{buildMarker,keys,db,kv}'
-          printf '%s' "$FRAMEWORK" | jq -c '{buildMarker,bridgeHit,keys,db,kv}'
+          printf '%s' "$FRAMEWORK" | jq -c \
+            '{buildMarker,bridgeHit,routeBridgeHit,bridgeHeader,securityBridgeHeader,bridgeStoreSize,keys,db,kv}'
           printf '%s' "$WEBSITE" | jq -c '{code,message}'
 
           for attempt in $(seq 1 10); do

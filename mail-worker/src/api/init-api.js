@@ -1,5 +1,17 @@
 import app from '../hono/hono';
 import { dbInit } from '../init/init';
+import { resolveRequestEnvironment } from '../hono/hono';
+
+app.use('/health/bindings', async (c, next) => {
+	const bridgeId = c.req.header('x-sfo-env-bridge');
+	const requestEnv = resolveRequestEnvironment(bridgeId);
+	c.set('requestRouteBridgeHit', Boolean(requestEnv));
+	c.set('requestRouteBridgeHeader', Boolean(bridgeId));
+	if (requestEnv) {
+		c.env = requestEnv;
+	}
+	await next();
+});
 
 app.get('/init', (c) => {
 	return dbInit.init(c);
@@ -17,6 +29,10 @@ app.get('/health/bindings', (c) => {
 		ok: true,
 		buildMarker: 'runtime-bindings-20261213-v2',
 		bridgeHit: c.get('requestEnvBridgeHit') === true,
+		routeBridgeHit: c.get('requestRouteBridgeHit') === true,
+		bridgeHeader: c.get('requestRouteBridgeHeader') === true,
+		securityBridgeHeader: c.get('requestEnvBridgeHeader') === true,
+		bridgeStoreSize: c.get('requestEnvStoreSize'),
 		keys: Object.keys(c.env).sort(),
 		db: {
 			present: Boolean(c.env.db),

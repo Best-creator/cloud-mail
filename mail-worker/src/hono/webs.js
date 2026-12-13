@@ -1,7 +1,8 @@
 import app, {
 	bindRequestEnvironment,
 	releaseRequestEnvironment,
-	resolveRequestEnvironment
+	resolveRequestEnvironment,
+	requestEnvironmentStoreSize
 } from './hono';
 import '../security/security'
 
@@ -27,4 +28,5 @@ import '../api/oauth-api'
 export { bindRequestEnvironment };
 export { releaseRequestEnvironment };
 export { resolveRequestEnvironment };
+export { requestEnvironmentStoreSize };
 export default app;

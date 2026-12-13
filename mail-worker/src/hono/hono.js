@@ -57,5 +57,8 @@ export function releaseRequestEnvironment(bridgeId) {
 export function resolveRequestEnvironment(bridgeId) {
 	return bridgeId ? requestEnvironments.get(bridgeId) : undefined;
 }
+export function requestEnvironmentStoreSize() {
+	return requestEnvironments.size;
+}
 
 
