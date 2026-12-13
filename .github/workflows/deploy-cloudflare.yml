@@ -253,13 +253,14 @@ jobs:
             exit 1
           fi
 
-          BINDING_CHECK=$(curl -fsSL -H "x-init-secret: $JWT_SECRET" "$WORKER_URL/api/health/bindings")
-          RAW_BINDING_CHECK=$(curl -fsSL -H "x-init-secret: $JWT_SECRET" "$WORKER_URL/api/health/raw-bindings")
+          BINDING_CHECK=$(curl -fsSL -H "x-init-secret: $JWT_SECRET" "$WORKER_URL/api/health/bindings?probe=$GITHUB_RUN_ID")
+          RAW_BINDING_CHECK=$(curl -fsSL -H "x-init-secret: $JWT_SECRET" "$WORKER_URL/api/health/raw-bindings?probe=$GITHUB_RUN_ID")
+          FRAMEWORK_KEYS=$(printf '%s' "$BINDING_CHECK" | jq -c '.keys // []')
           DB_PRESENT=$(printf '%s' "$BINDING_CHECK" | jq -r '.db.present // false')
           DB_PREPARE=$(printf '%s' "$BINDING_CHECK" | jq -r '.db.prepare // "undefined"')
           KV_PRESENT=$(printf '%s' "$BINDING_CHECK" | jq -r '.kv.present // false')
           ASSETS_PRESENT=$(printf '%s' "$BINDING_CHECK" | jq -r '.assets.present // false')
-          echo "Binding check: db=$DB_PRESENT prepare=$DB_PREPARE kv=$KV_PRESENT assets=$ASSETS_PRESENT"
+          echo "Binding check: db=$DB_PRESENT prepare=$DB_PREPARE kv=$KV_PRESENT assets=$ASSETS_PRESENT keys=$FRAMEWORK_KEYS"
           RAW_DB_PRESENT=$(printf '%s' "$RAW_BINDING_CHECK" | jq -r '.db.present // false')
           RAW_DB_PREPARE=$(printf '%s' "$RAW_BINDING_CHECK" | jq -r '.db.prepare // "undefined"')
           RAW_KV_PRESENT=$(printf '%s' "$RAW_BINDING_CHECK" | jq -r '.kv.present // false')
@@ -282,7 +283,7 @@ jobs:
             exit 1
           fi
 
-          WEBSITE_CONFIG=$(curl -fsSL "$WORKER_URL/api/setting/websiteConfig")
+          WEBSITE_CONFIG=$(curl -fsSL "$WORKER_URL/api/setting/websiteConfig?probe=$GITHUB_RUN_ID")
           CONFIG_CODE=$(printf '%s' "$WEBSITE_CONFIG" | jq -r '.code // empty')
           if [ "$CONFIG_CODE" != "200" ]; then
             CONFIG_MESSAGE=$(printf '%s' "$WEBSITE_CONFIG" | jq -r '.message // "unknown"')

@@ -15,6 +15,7 @@ app.get('/health/bindings', (c) => {
 	}
 	return c.json({
 		ok: true,
+		keys: Object.keys(c.env).sort(),
 		db: {
 			present: Boolean(c.env.db),
 			type: typeof c.env.db,
