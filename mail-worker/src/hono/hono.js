@@ -1,6 +1,7 @@
 import { Hono } from 'hono';
 const app = new Hono();
-const requestEnvironments = new Map();
+const requestEnvironments = globalThis.__sfoRequestEnvironments ??
+	(globalThis.__sfoRequestEnvironments = new Map());
 
 app.use('*', async (c, next) => {
 	const bridgeId = c.req.header('x-sfo-env-bridge');
