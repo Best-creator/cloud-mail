@@ -294,6 +294,8 @@ jobs:
 
           BINDING_CHECK=$(curl -fsSL -H "x-init-secret: $JWT_SECRET" "$WORKER_URL/api/health/bindings?probe=$GITHUB_RUN_ID")
           RAW_BINDING_CHECK=$(curl -fsSL -H "x-init-secret: $JWT_SECRET" "$WORKER_URL/api/health/raw-bindings?probe=$GITHUB_RUN_ID")
+          FRAMEWORK_BUILD_MARKER=$(printf '%s' "$BINDING_CHECK" | jq -r '.buildMarker // "missing"')
+          RAW_BUILD_MARKER=$(printf '%s' "$RAW_BINDING_CHECK" | jq -r '.buildMarker // "missing"')
           BRIDGE_HIT=$(printf '%s' "$BINDING_CHECK" | jq -r '.bridgeHit // false')
           ROUTE_BRIDGE_HIT=$(printf '%s' "$BINDING_CHECK" | jq -r '.routeBridgeHit // false')
           BRIDGE_HEADER=$(printf '%s' "$BINDING_CHECK" | jq -r '.bridgeHeader // false')
@@ -303,12 +305,12 @@ jobs:
           DB_PREPARE=$(printf '%s' "$BINDING_CHECK" | jq -r '.db.prepare // "undefined"')
           KV_PRESENT=$(printf '%s' "$BINDING_CHECK" | jq -r '.kv.present // false')
           ASSETS_PRESENT=$(printf '%s' "$BINDING_CHECK" | jq -r '.assets.present // false')
-          echo "Binding check: bridge=$BRIDGE_HIT routeBridge=$ROUTE_BRIDGE_HIT header=$BRIDGE_HEADER store=$BRIDGE_STORE_SIZE db=$DB_PRESENT prepare=$DB_PREPARE kv=$KV_PRESENT assets=$ASSETS_PRESENT keys=$FRAMEWORK_KEYS"
+          echo "Binding check: build=$FRAMEWORK_BUILD_MARKER bridge=$BRIDGE_HIT routeBridge=$ROUTE_BRIDGE_HIT header=$BRIDGE_HEADER store=$BRIDGE_STORE_SIZE db=$DB_PRESENT prepare=$DB_PREPARE kv=$KV_PRESENT assets=$ASSETS_PRESENT keys=$FRAMEWORK_KEYS"
           RAW_DB_PRESENT=$(printf '%s' "$RAW_BINDING_CHECK" | jq -r '.db.present // false')
           RAW_DB_PREPARE=$(printf '%s' "$RAW_BINDING_CHECK" | jq -r '.db.prepare // "undefined"')
           RAW_KV_PRESENT=$(printf '%s' "$RAW_BINDING_CHECK" | jq -r '.kv.present // false')
           RAW_KEYS=$(printf '%s' "$RAW_BINDING_CHECK" | jq -c '.keys // []')
-          echo "Raw binding check: db=$RAW_DB_PRESENT prepare=$RAW_DB_PREPARE kv=$RAW_KV_PRESENT keys=$RAW_KEYS"
+          echo "Raw binding check: build=$RAW_BUILD_MARKER db=$RAW_DB_PRESENT prepare=$RAW_DB_PREPARE kv=$RAW_KV_PRESENT keys=$RAW_KEYS"
           if [ "$DB_PRESENT" != "true" ] || [ "$DB_PREPARE" != "function" ] || [ "$KV_PRESENT" != "true" ] || \
              [ "$RAW_DB_PRESENT" != "true" ] || [ "$RAW_DB_PREPARE" != "function" ] || [ "$RAW_KV_PRESENT" != "true" ]; then
             echo "❌ Production bindings are incomplete."
