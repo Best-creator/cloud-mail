@@ -279,6 +279,17 @@ jobs:
             >/dev/null
           echo "✅ Production domain reattached."
 
+          PURGE_PAYLOAD=$(jq -nc \
+            --arg base "https://$CUSTOM_DOMAIN" \
+            '{files:[($base + "/api/health/bindings"),($base + "/api/health/bindings-v3"),($base + "/api/setting/websiteConfig")]}')
+          PURGE_RESPONSE=$(curl -fsSL -X POST \
+            -H "Authorization: Bearer $CLOUDFLARE_API_TOKEN" \
+            -H "Content-Type: application/json" \
+            --data "$PURGE_PAYLOAD" \
+            "https://api.cloudflare.com/client/v4/zones/$ZONE_ID/purge_cache")
+          printf '%s' "$PURGE_RESPONSE" | jq -e '.success == true' >/dev/null
+          echo "✅ Dynamic API cache purged."
+
       - name: ♻️ 初始化数据库 / Initialize database
         run: |
           echo "🛠️ Starting database initialization..."
