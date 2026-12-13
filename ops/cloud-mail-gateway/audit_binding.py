@@ -42,6 +42,7 @@ PATH_PATTERN = re.compile(
     r"workers/scripts/[a-z0-9_][a-z0-9_-]{0,62}/deployments|"
     r"workers/scripts/[a-z0-9_][a-z0-9_-]{0,62}/versions/"
     r"[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}|"
+    r"d1/database(?:\?page=[1-3]&per_page=100)?|"
     r"d1/database/[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12})\Z"
 )
 ZONE_PATH_PATTERN = re.compile(
@@ -424,6 +425,54 @@ def deployment_versions(client, service, counts):
     return selected
 
 
+def d1_inventory(client, counts, report):
+    rows = []
+    total_expected = None
+    complete = False
+    for page in range(1, 4):
+        envelope = client.get(
+            "/d1/database?page=" + str(page) + "&per_page=100"
+        )
+        counts["d1_inventory_pages"] += 1
+        current = envelope.get("result")
+        require(isinstance(current, list) and len(current) <= 100,
+                "d1_inventory_invalid")
+        rows.extend(current)
+        counts["d1_inventory_rows"] += len(current)
+        metadata = envelope.get("result_info", {})
+        require(isinstance(metadata, dict), "d1_inventory_pagination_invalid")
+        if "total_count" in metadata:
+            value = metadata["total_count"]
+            require(type(value) is int and 0 <= value <= 300,
+                    "d1_inventory_pagination_budget_exceeded")
+            require(total_expected is None or total_expected == value,
+                    "d1_inventory_pagination_changed")
+            total_expected = value
+            if len(rows) == value:
+                complete = True
+        elif not any(key in metadata for key in ("page", "per_page", "total_pages")):
+            require(page == 1 and total_expected is None,
+                    "d1_inventory_pagination_changed")
+            complete = True
+        elif not current:
+            complete = True
+        if complete:
+            break
+    require(complete, "d1_inventory_pagination_incomplete")
+    matches = 0
+    for row in rows:
+        require(isinstance(row, dict), "d1_inventory_row_invalid")
+        require(isinstance(row.get("name"), str) and 1 <= len(row["name"]) <= 255,
+                "d1_inventory_name_invalid")
+        if row["name"] == DEFAULT_SCRIPT_NAME:
+            matches += 1
+    report["d1_inventory"] = {
+        "database_count": len(rows),
+        "cloud_mail_name_count": matches,
+        "cloud_mail_name_unique": matches == 1,
+    }
+
+
 def audit(client, report):
     counts = report["counts"]
     service, zone_id = collect_domain(client, counts)
@@ -431,6 +480,7 @@ def audit(client, report):
     report["script_matches_default_name"] = service == DEFAULT_SCRIPT_NAME
     report["zone_id_sha256"] = digest(zone_id)
     report["email_routing"] = email_routing(client, service, zone_id, counts)
+    d1_inventory(client, counts, report)
     versions = deployment_versions(client, service, counts)
     database_ids = []
     etag_hashes = []
@@ -505,7 +555,8 @@ def main():
         "counts": {"requests": 0, "response_bytes": 0, "domain_response_bytes": 0,
                    "domain_pages": 0, "domain_rows": 0, "hostname_matches": 0,
                    "domain_enabled_explicit": 0, "routing_rule_pages": 0,
-                   "routing_rule_rows": 0, "deployment_rows": 0,
+                   "routing_rule_rows": 0, "d1_inventory_pages": 0,
+                   "d1_inventory_rows": 0, "deployment_rows": 0,
                    "deployed_versions": 0, "version_details_verified": 0, "d1_metadata_verified": 0},
     }
     armed = False
