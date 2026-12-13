@@ -9,14 +9,15 @@ import urllib.request
 
 
 BASE_URL = "https://api.cloudflare.com/client/v4/accounts/" + os.environ["CLOUDFLARE_ACCOUNT_ID"]
+API_ROOT = "https://api.cloudflare.com/client/v4"
 TOKEN = os.environ["CLOUDFLARE_API_TOKEN"]
 HOSTNAME = os.environ["CUSTOM_DOMAIN"]
 
 
-def call(method, path, body=None):
+def call_url(method, url, body=None):
     data = None if body is None else json.dumps(body).encode("utf-8")
     request = urllib.request.Request(
-        BASE_URL + path,
+        url,
         method=method,
         data=data,
         headers={
@@ -32,22 +33,38 @@ def call(method, path, body=None):
     return payload
 
 
+def call(method, path, body=None):
+    return call_url(method, BASE_URL + path, body)
+
+
 def main():
     domains = call("GET", "/workers/domains?page=1&per_page=100")["result"]
     matches = [entry for entry in domains if entry.get("hostname") == HOSTNAME]
-    if not matches:
-        raise RuntimeError("domain_binding_missing")
-    existing = matches[0]
-    if any(entry.get("service") != "cloud-mail" for entry in matches):
+    if matches and any(entry.get("service") != "cloud-mail" for entry in matches):
         raise RuntimeError("domain_binding_invalid")
+
+    if matches:
+        existing = matches[0]
+        zone_id = existing["zone_id"]
+        zone_name = existing["zone_name"]
+    else:
+        zone_name = HOSTNAME.split(".", 1)[1]
+        zones = call_url(
+            "GET",
+            API_ROOT + "/zones?name=" + zone_name + "&page=1&per_page=50",
+        )["result"]
+        exact = [entry for entry in zones if entry.get("name") == zone_name]
+        if len(exact) != 1:
+            raise RuntimeError("zone_binding_not_unique")
+        zone_id = exact[0]["id"]
 
     payload = {
         "enabled": True,
         "hostname": HOSTNAME,
         "previews_enabled": False,
         "service": "cloud-mail",
-        "zone_id": existing["zone_id"],
-        "zone_name": existing["zone_name"],
+        "zone_id": zone_id,
+        "zone_name": zone_name,
     }
     for entry in matches:
         call("DELETE", "/workers/domains/" + entry["id"])
