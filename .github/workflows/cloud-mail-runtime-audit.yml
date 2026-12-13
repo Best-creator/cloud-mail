@@ -30,3 +30,10 @@ jobs:
           printf '%s' "$RAW" | jq -c '{keys,db,kv,assets}'
           printf '%s' "$FRAMEWORK" | jq -c '{bridgeHit,keys,db,kv,assets}'
           printf '%s' "$WEBSITE" | jq -c '{code,message}'
+
+          for attempt in $(seq 1 10); do
+            sample=$(curl -fsSL --retry 1 -H "x-init-secret: $JWT_SECRET" \
+              "$BASE_URL/api/health/raw-bindings?probe=$PROBE-$attempt")
+            printf '%s' "$sample" | jq -c --arg attempt "$attempt" \
+              '{attempt:$attempt,keys,db:.db.present,kv:.kv.present,assets:.assets.present}'
+          done
