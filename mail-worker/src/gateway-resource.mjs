@@ -334,9 +334,16 @@ async function metadata(env, request) {
 }
 
 async function verificationCode(env, request) {
-  exact(request, VERIFICATION_CODE); binding(request);
-  requireValue(validRef(request.mailbox_ref) && positive(request.after)
-    && request.after <= now() && now() - request.after <= 3600);
+  requireValue(request && !Array.isArray(request) && typeof request === 'object'
+    && Object.keys(request).length === VERIFICATION_CODE.length
+    && VERIFICATION_CODE.every(key => Object.hasOwn(request, key)),
+  'invalid_verification_shape');
+  requireValue(request.provider_id === PROVIDER
+    && BINDING.slice(0, 4).every(key => validId(request[key]))
+    && positive(request.grant_revision), 'invalid_verification_binding');
+  requireValue(validRef(request.mailbox_ref), 'invalid_verification_lookup');
+  requireValue(positive(request.after) && request.after <= now()
+    && now() - request.after <= 3600, 'invalid_verification_window');
   const row = await allocation(env, request.mailbox_ref);
   requireValue(row, 'resource_not_found', 404);
   requireValue(matchBinding(row, request), 'allocation_binding_mismatch', 403);
@@ -365,7 +372,7 @@ async function verificationCode(env, request) {
       && typeof item.subject === 'string' && item.subject.length <= 1000
       && typeof item.text === 'string' && item.text.length <= 32768
       && typeof item.content === 'string' && item.content.length <= 32768,
-    'upstream_unavailable', 503);
+    'invalid_verification_message', 503);
     const code = extractVerificationCode(
       item.subject,
       item.text,
