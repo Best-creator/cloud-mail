@@ -33,6 +33,7 @@ jobs:
           fi
 
           existing=$(printf '%s' "$matches" | jq '.[0]')
+          domain_id=$(printf '%s' "$existing" | jq -r '.id')
           service=$(printf '%s' "$existing" | jq -r '.service')
           zone_id=$(printf '%s' "$existing" | jq -r '.zone_id')
           zone_name=$(printf '%s' "$existing" | jq -r '.zone_name')
@@ -47,14 +48,28 @@ jobs:
             --arg zone_id "$zone_id" \
             --arg zone_name "$zone_name" \
             '{enabled:true,hostname:$hostname,previews_enabled:false,service:$service,zone_id:$zone_id,zone_name:$zone_name}')
-          response=$(curl -fsSL -X PUT \
+          detach=$(curl -fsSL -X DELETE \
             -H "Authorization: Bearer $CLOUDFLARE_API_TOKEN" \
-            -H "Content-Type: application/json" \
-            --data "$payload" \
-            "$BASE_URL/workers/domains")
-          printf '%s' "$response" | jq -e \
-            --arg hostname "$CUSTOM_DOMAIN" \
-            --arg service "$service" \
-            '.success == true and .result.hostname == $hostname and .result.service == $service and .result.enabled == true' \
-            >/dev/null
-          echo "Cloud Mail custom domain reattached."
+            "$BASE_URL/workers/domains/$domain_id")
+          printf '%s' "$detach" | jq -e '.success == true' >/dev/null
+          echo "Cloud Mail custom domain detached."
+
+          for attempt in 1 2 3; do
+            if response=$(curl -fsSL -X PUT \
+              -H "Authorization: Bearer $CLOUDFLARE_API_TOKEN" \
+              -H "Content-Type: application/json" \
+              --data "$payload" \
+              "$BASE_URL/workers/domains"); then
+              if printf '%s' "$response" | jq -e \
+                --arg hostname "$CUSTOM_DOMAIN" \
+                --arg service "$service" \
+                '.success == true and .result.hostname == $hostname and .result.service == $service and .result.enabled == true' \
+                >/dev/null; then
+                echo "Cloud Mail custom domain reattached."
+                exit 0
+              fi
+            fi
+            sleep "$attempt"
+          done
+          echo "Cloud Mail custom domain reattach failed."
+          exit 1
